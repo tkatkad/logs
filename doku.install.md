@@ -369,3 +369,6 @@ Setelah `wrangler deploy` selesai, periksa endpoint & fitur berikut pada domain 
 | Error `no such table` di D1 | `database_id` di `wrangler.toml` salah atau `schema.sql` belum dijalankan | Pastikan `database_id` cocok dengan hasil `wrangler d1 list`, lalu jalankan `npx wrangler d1 execute logsmyid-db --remote --file=./schema.sql`. |
 | Halaman `/grup` atau `/gariswaktu` 404 saat di-refresh | `[assets]` belum memakai `not_found_handling = "single-page-application"` | Pastikan blok `[assets]` di `wrangler.toml` lengkap seperti contoh pada Langkah 4 dan `dist/` sudah dibuild (`npm run build`). |
 | Mengganti `NETWORK_SALT` setelah live | Hash rate-limit & deduplikasi laporan berubah | Jangan ganti `NETWORK_SALT` secara rutin di produksi kecuali terjadi kebocoran secret. |
+
+
+ok
