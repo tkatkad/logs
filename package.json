@@ -8,7 +8,9 @@
     "build": "vite build",
     "start": "node server.ts",
     "lint": "tsc --noEmit",
-    "check:env": "tsx server/checkEnvCli.ts"
+    "check:env": "tsx server/checkEnvCli.ts",
+    "db:bootstrap": "tsx server/bootstrapD1Cli.ts",
+    "db:bootstrap:local": "tsx server/bootstrapD1Cli.ts --local"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

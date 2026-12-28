@@ -23,6 +23,29 @@ binding = "DB"
 database_name = "${LOGS_DB_NAME}"
 database_id = "${LOGS_DB_ID}"
 
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = [
+  "/",
+  "/api/*",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/@*",
+  "/gariswaktu*",
+  "/grup*",
+  "/panduan",
+  "/faq",
+  "/tentang",
+  "/kontak",
+  "/privasi",
+  "/ketentuan",
+  "/disclaimer",
+  "/setup",
+  "/admin*"
+]
+
 [vars]
 APP_ORIGIN = "https://logs.my.id"
 `;
@@ -461,6 +484,7 @@ const GW_REPEATED_RE = /(.)\\1{4,}/i;
 
 const SESSION_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
 let schemaBootstrapped = false;
+let schemaBootstrapPromise = null;
 
 function json(data, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(data), {
@@ -546,7 +570,24 @@ async function computeNetworkHashBytes(env, ip) {
 
 async function ensureSchema(env) {
   if (schemaBootstrapped) return;
-  await env.DB.batch([
+  if (!env || !env.DB) return;
+  if (schemaBootstrapPromise) {
+    await schemaBootstrapPromise;
+    return;
+  }
+  schemaBootstrapPromise = (async () => {
+    try {
+      const vRow = await env.DB.prepare(
+        "SELECT value FROM settings WHERE key = 'schema_version' LIMIT 1"
+      ).first();
+      if (vRow && String(vRow.value || "") === "5") {
+        schemaBootstrapped = true;
+        return;
+      }
+    } catch (_e) {
+      // Fresh empty D1 database: settings table does not exist yet
+    }
+    await env.DB.batch([
     env.DB.prepare(\`CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       google_sub TEXT NOT NULL UNIQUE,
@@ -729,7 +770,45 @@ async function ensureSchema(env) {
       FOREIGN KEY (comment_id) REFERENCES timeline_comments(id) ON DELETE CASCADE
     )\`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_mod_audit_comment ON moderation_audit_logs(comment_id, created_at DESC)"),
-    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '4')"),
+    env.DB.prepare(\`CREATE TABLE IF NOT EXISTS admin_accounts (
+      admin_key TEXT PRIMARY KEY,
+      role TEXT NOT NULL CHECK (role IN ('founder','staff')),
+      user_id INTEGER DEFAULT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      passcode_hash TEXT NOT NULL DEFAULT '',
+      totp_secret_enc TEXT NOT NULL DEFAULT '',
+      pending_totp_secret_enc TEXT NOT NULL DEFAULT '',
+      totp_enabled INTEGER NOT NULL DEFAULT 0,
+      last_totp_step INTEGER NOT NULL DEFAULT -1,
+      recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    )\`),
+    env.DB.prepare(\`CREATE TABLE IF NOT EXISTS admin_sessions (
+      token_hash TEXT PRIMARY KEY,
+      admin_key TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('founder','staff')),
+      two_factor_verified INTEGER NOT NULL DEFAULT 0,
+      last_step_up_at INTEGER NOT NULL DEFAULT 0,
+      expires_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (admin_key) REFERENCES admin_accounts(admin_key) ON DELETE CASCADE
+    )\`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_sessions_key ON admin_sessions(admin_key)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at)"),
+    env.DB.prepare(\`CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      actor_admin_key TEXT NOT NULL,
+      actor_label TEXT NOT NULL,
+      actor_role TEXT NOT NULL CHECK (actor_role IN ('founder','staff')),
+      action TEXT NOT NULL,
+      target_type TEXT NOT NULL CHECK (target_type IN ('user','tenant','comment','2fa','staff','auth')),
+      target_id TEXT NOT NULL DEFAULT '',
+      reason TEXT NOT NULL DEFAULT '',
+      details_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL
+    )\`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC, id DESC)"),
   ]);
   // Idempotent column migrations for existing logsmyid-db tables
   const alters = [
@@ -743,6 +822,12 @@ async function ensureSchema(env) {
     "ALTER TABLE users ADD COLUMN last_used_category TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN currency_code TEXT NOT NULL DEFAULT 'IDR'",
     "ALTER TABLE users ADD COLUMN custom_categories TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE users ADD COLUMN admin_role TEXT NOT NULL DEFAULT 'none'",
+    "ALTER TABLE users ADD COLUMN staff_permissions TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE users ADD COLUMN allowed_tenant_ids TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE users ADD COLUMN suspended_at INTEGER DEFAULT NULL",
+    "ALTER TABLE users ADD COLUMN suspended_reason TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE users ADD COLUMN suspended_by TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE tenants ADD COLUMN group_type TEXT NOT NULL DEFAULT 'tim'",
   ];
   for (const sql of alters) {
@@ -757,7 +842,18 @@ async function ensureSchema(env) {
   } catch (_e) {
     // Index already exists
   }
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '5')"),
+    env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('site_domain', 'logs.my.id')"),
+  ]);
   schemaBootstrapped = true;
+  })();
+  try {
+    await schemaBootstrapPromise;
+  } catch (err) {
+    schemaBootstrapPromise = null;
+    throw err;
+  }
 }
 
 function isSameOriginMutation(request, url) {
@@ -1696,7 +1792,12 @@ export default {
     const method = request.method.toUpperCase();
     const ip = request.headers.get("CF-Connecting-IP") || "";
 
-    await ensureSchema(env);
+    const isStaticAssetExt = /\\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|map|txt)$/i.test(path)
+      && path !== "/robots.txt"
+      && path !== "/ads.txt";
+    if (!isStaticAssetExt) {
+      await ensureSchema(env);
+    }
 
     // 1. Public Config & Readiness Checks
     if (path === "/api/readiness" && method === "GET") {

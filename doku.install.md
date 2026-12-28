@@ -95,21 +95,29 @@ Salin **`database_id`** tersebut (jangan gunakan ID contoh lama di repo jika itu
 
 ### Jalankan Skema Awal (`schema.sql`) ke D1 Remote
 
-Jalankan perintah berikut untuk membuat seluruh 16 tabel (users, entries, sessions, rate_limits, settings, tenants, tenant_members, tenant_invites, user_friends, gariswaktu_cards, gariswaktu_reports, timeline_comments, moderation_audit_logs, admin_accounts, admin_sessions, admin_audit_logs) beserta index-nya di D1 produksi:
+Saat database D1 baru dibuat (`logsmyid-db`) dan dikaitkan ke Worker, membuka halaman website `https://logs.my.id` untuk pertama kalinya **otomatis mem-bootstrap** seluruh 16 tabel & index melalui `ensureSchema(env)` (dan hanya perlu cek cepat 1 query pada request berikutnya).
+
+Jika Anda juga ingin melakukan bootstrap atau migrasi lebih dulu lewat terminal/CI sebelum traffic masuk, jalankan:
+
+```bash
+# Cek rencana eksekusi tanpa mengubah database (dry-run)
+npm run db:bootstrap -- --dry-run
+
+# Bootstrap & migrasi D1 remote (otomatis memakai Cloudflare API jika CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID diset, atau Wrangler CLI)
+npm run db:bootstrap
+
+# Opsional: buat database otomatis jika belum ada dan perbarui wrangler.toml
+npm run db:bootstrap -- --create --update-wrangler
+
+# Bootstrap D1 lokal untuk pengujian Wrangler dev
+npm run db:bootstrap:local
+```
+
+Jika ingin menjalankan manual langsung lewat Wrangler CLI:
 
 ```bash
 npx wrangler d1 execute logsmyid-db --remote --file=./schema.sql
-```
-
-Verifikasi bahwa seluruh tabel berhasil dibuat:
-
-```bash
 npx wrangler d1 execute logsmyid-db --remote --command="SELECT name FROM sqlite_master WHERE type='table' ORDER BY name;"
-```
-
-*(Opsional)* Pastikan versi skema tercatat:
-
-```bash
 npx wrangler d1 execute logsmyid-db --remote --command="SELECT * FROM settings;"
 ```
 
@@ -129,7 +137,7 @@ npx tsx -e "import fs from 'node:fs'; import { getLogsWorkerSource } from './ser
 
 Perbarui `wrangler.toml` di root repositori agar menyertakan:
 - `database_id` D1 milik akun Cloudflare Anda sendiri
-- `[assets]` menunjuk ke `./dist` supaya satu Worker melayani sekaligus API (`/api/*`) dan seluruh halaman React SPA + gambar (`/images/*`)
+- `[assets]` menunjuk ke `./dist` supaya satu Worker melayani sekaligus API (`/api/*`), auto-bootstrap D1 saat halaman website pertama kali diakses, injeksi SEO HTML, dan seluruh halaman React SPA + gambar (`/images/*`)
 - Domain Anda pada `routes` dan `APP_ORIGIN`
 
 Contoh `wrangler.toml` lengkap:
@@ -148,7 +156,24 @@ routes = [
 directory = "./dist"
 binding = "ASSETS"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/robots.txt", "/sitemap.xml"]
+run_worker_first = [
+  "/",
+  "/api/*",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/@*",
+  "/gariswaktu*",
+  "/grup*",
+  "/panduan",
+  "/faq",
+  "/tentang",
+  "/kontak",
+  "/privasi",
+  "/ketentuan",
+  "/disclaimer",
+  "/setup",
+  "/admin*"
+]
 
 [[d1_databases]]
 binding = "DB"

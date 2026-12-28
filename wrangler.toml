@@ -12,6 +12,29 @@ binding = "DB"
 database_name = "logsmyid-db"
 database_id = "3d154727-2bfe-4f7a-b653-f0dd236d3dce"
 
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = [
+  "/",
+  "/api/*",
+  "/robots.txt",
+  "/sitemap.xml",
+  "/@*",
+  "/gariswaktu*",
+  "/grup*",
+  "/panduan",
+  "/faq",
+  "/tentang",
+  "/kontak",
+  "/privasi",
+  "/ketentuan",
+  "/disclaimer",
+  "/setup",
+  "/admin*"
+]
+
 [vars]
 APP_ORIGIN = "https://logs.my.id"
 # Configure these via `wrangler secret put <NAME>`:
