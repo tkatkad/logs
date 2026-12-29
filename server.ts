@@ -7,6 +7,8 @@ import {
   getLogsWorkerSource,
   LOGS_DB_ID,
   LOGS_DB_NAME,
+  LOGS_SCHEMA_VERSION,
+  LOGS_WORKER_VERSION,
   SCHEMA_SQL_CONTENT,
   WRANGLER_TOML_CONTENT,
 } from './server/logsWorker.ts';
@@ -1545,12 +1547,49 @@ async function createApp() {
   });
 
   app.get('/api/deploy-bundle', (_req, res) => {
+    const workerJs = getLogsWorkerSource();
+    const rootDir = process.cwd();
+    let schemaSql = SCHEMA_SQL_CONTENT;
+    let wranglerToml = WRANGLER_TOML_CONTENT;
+
+    try {
+      const diskSchema = fs.readFileSync(path.join(rootDir, 'schema.sql'), 'utf8');
+      if (diskSchema.trim()) schemaSql = diskSchema;
+    } catch {
+      // Fallback to bundled SCHEMA_SQL_CONTENT
+    }
+    try {
+      const diskWrangler = fs.readFileSync(path.join(rootDir, 'wrangler.toml'), 'utf8');
+      if (diskWrangler.trim()) wranglerToml = diskWrangler;
+    } catch {
+      // Fallback to bundled WRANGLER_TOML_CONTENT
+    }
+
+    const versionMatch = schemaSql.match(/'schema_version'\s*,\s*'([^']+)'/i);
+    const schemaVersion = versionMatch?.[1]?.trim() || LOGS_SCHEMA_VERSION;
+    const schemaTables = Array.from(
+      new Set(
+        Array.from(schemaSql.matchAll(/CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+([a-zA-Z0-9_]+)/gi)).map(
+          (m) => m[1],
+        ),
+      ),
+    ).sort();
+    const wranglerNameMatch = wranglerToml.match(/^\s*name\s*=\s*"([^"]+)"/m);
+    const workerName = wranglerNameMatch?.[1]?.trim() || 'logsmyid';
+
     res.json({
       databaseName: LOGS_DB_NAME,
       databaseId: LOGS_DB_ID,
-      wranglerToml: WRANGLER_TOML_CONTENT,
-      schemaSql: SCHEMA_SQL_CONTENT,
-      workerJs: getLogsWorkerSource(),
+      workerName,
+      workerVersion: LOGS_WORKER_VERSION,
+      schemaVersion,
+      tableCount: schemaTables.length,
+      schemaTables,
+      schemaSizeBytes: Buffer.byteLength(schemaSql, 'utf8'),
+      workerSizeBytes: Buffer.byteLength(workerJs, 'utf8'),
+      wranglerToml,
+      schemaSql,
+      workerJs,
     });
   });
 
@@ -1569,7 +1608,7 @@ async function createApp() {
     const tsCheck = await verifyTurnstile(body.turnstileToken, req);
     if (tsCheck.mismatch) {
       res.status(503).json({
-        error: 'Pasangan kunci Turnstile belum lengkap di server. Cek /setup dan doku.key.md.',
+        error: 'Pasangan kunci Turnstile belum lengkap di server. Cek konfigurasi server dan doku.key.md.',
         code: 'CONFIG_MISMATCH',
         stage: 'anti_spam',
       });
@@ -1929,7 +1968,7 @@ async function createApp() {
     const tsCheck = await verifyTurnstile(body.turnstileToken, req);
     if (tsCheck.mismatch) {
       res.status(503).json({
-        error: 'Pasangan kunci Turnstile belum lengkap di server. Cek /setup dan doku.key.md.',
+        error: 'Pasangan kunci Turnstile belum lengkap di server. Cek konfigurasi server dan doku.key.md.',
         code: 'CONFIG_MISMATCH',
         stage: 'anti_spam',
       });
@@ -5247,6 +5286,7 @@ async function createApp() {
         'Disallow: /admin',
         'Disallow: /admin/',
         'Disallow: /api/',
+        'Disallow: /setup',
         'Sitemap: https://logs.my.id/sitemap.xml',
       ].join('\n') + '\n',
     );
@@ -5261,7 +5301,6 @@ async function createApp() {
       { loc: 'https://logs.my.id/faq', priority: '0.8', changefreq: 'monthly' },
       { loc: 'https://logs.my.id/tentang', priority: '0.7', changefreq: 'monthly' },
       { loc: 'https://logs.my.id/kontak', priority: '0.6', changefreq: 'monthly' },
-      { loc: 'https://logs.my.id/setup', priority: '0.6', changefreq: 'monthly' },
       { loc: 'https://logs.my.id/privasi', priority: '0.5', changefreq: 'monthly' },
       { loc: 'https://logs.my.id/ketentuan', priority: '0.5', changefreq: 'monthly' },
       { loc: 'https://logs.my.id/disclaimer', priority: '0.5', changefreq: 'monthly' },
@@ -5337,6 +5376,11 @@ async function createApp() {
           dynamicProfile: resolveDynamicProfileSeo(req.path),
         });
         const transformed = await vite.transformIndexHtml(req.originalUrl, seoHtml);
+        const cleanReqPath = (req.path || '/').replace(/\/+$/, '') || '/';
+        if (cleanReqPath === '/setupLogsMyId' || cleanReqPath.startsWith('/setupLogsMyId/') || cleanReqPath === '/admin' || cleanReqPath.startsWith('/admin/')) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+          res.setHeader('Cache-Control', 'no-store');
+        }
         res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(transformed);
       } catch (err) {
         vite.ssrFixStacktrace(err as Error);
@@ -5353,6 +5397,11 @@ async function createApp() {
       const seoHtml = injectSeoIntoHtml(rawHtml, req.path, {
         dynamicProfile: resolveDynamicProfileSeo(req.path),
       });
+      const cleanReqPath = (req.path || '/').replace(/\/+$/, '') || '/';
+      if (cleanReqPath === '/setupLogsMyId' || cleanReqPath.startsWith('/setupLogsMyId/') || cleanReqPath === '/admin' || cleanReqPath.startsWith('/admin/')) {
+        res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+        res.setHeader('Cache-Control', 'no-store');
+      }
       res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(seoHtml);
     });
   }

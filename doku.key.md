@@ -192,7 +192,7 @@ node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
    - Jalankan `npm run check:env` untuk melihat status 6 tahapan interaksi & 13 key (hanya status, tanpa nilai secret).
    - Sebelum deploy produksi, jalankan `npm run check:env -- --prod` (akan keluar dengan *exit code* non-nol jika ada key wajib produksi yang belum valid atau `DEMO_LOGIN_ENABLED` masih aktif).
 2. **Pengecekan otomatis (Web & API):**
-   - Buka halaman **`/setup`** untuk melihat status kesiapan per tahapan (`Siap` / `Perlu dilengkapi` / `Terblokir`) dan tombol **Periksa Ulang**.
+   - Buka halaman **`/setupLogsMyId`** untuk melihat status kesiapan per tahapan (`Siap` / `Perlu dilengkapi` / `Terblokir`) dan tombol **Periksa Ulang**.
    - `GET /api/readiness` mengembalikan ringkasan status per tahap (aman tanpa membocorkan nilai atau detail secret).
    - `GET /api/admin/readiness` (khusus `founder_admin` via login `ADMIN_EMAILS` atau `Authorization: Bearer <ADMIN_SECRET>`) memeriksa ke-13 key satu per satu termasuk deteksi nilai *placeholder*, pasangan kunci yang tidak lengkap (Turnstile/Telegram/Resend), serta deteksi secret yang sama/terpakai ulang.
 3. **Format bersih:** Pastikan tidak ada spasi di awal/akhir, tanda kutip berlebih, atau baris baru tersembunyi (khususnya pada `ADMIN_EMAILS`, token Telegram, dan API key).

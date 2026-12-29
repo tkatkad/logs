@@ -112,15 +112,6 @@ export function SiteFooter({
                   FAQ
                 </a>
               </li>
-              <li>
-                <a
-                  href="/setup"
-                  onClick={handleLink('/setup')}
-                  className="text-slate-300 hover:text-emerald-400 hover:underline transition-colors inline-flex items-center min-h-[28px]"
-                >
-                  {isEn ? 'D1 Setup Guide' : 'Panduan Setup D1'}
-                </a>
-              </li>
             </ul>
           </div>
 

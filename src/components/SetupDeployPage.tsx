@@ -6,6 +6,13 @@ import { KeyReadinessPanel } from './KeyReadinessPanel';
 interface DeployBundle {
   databaseName: string;
   databaseId: string;
+  workerName?: string;
+  workerVersion?: string;
+  schemaVersion?: string;
+  tableCount?: number;
+  schemaTables?: string[];
+  schemaSizeBytes?: number;
+  workerSizeBytes?: number;
   wranglerToml: string;
   schemaSql: string;
   workerJs: string;
@@ -18,13 +25,15 @@ interface SetupDeployPageProps {
 
 export function SetupDeployPage({ lang, onBack }: SetupDeployPageProps) {
   const [bundle, setBundle] = useState<DeployBundle | null>(null);
+  const [bundleLoaded, setBundleLoaded] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/deploy-bundle')
-      .then((r) => r.json())
+    fetch('/api/deploy-bundle', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('unavailable'))))
       .then((d: DeployBundle) => setBundle(d))
-      .catch(() => setBundle(null));
+      .catch(() => setBundle(null))
+      .finally(() => setBundleLoaded(true));
   }, []);
 
   const copyText = async (key: string, text: string) => {
@@ -161,14 +170,70 @@ export function SetupDeployPage({ lang, onBack }: SetupDeployPageProps) {
       {/* Code Boxes */}
       {bundle ? (
         <div className="space-y-4">
+          <div className="bg-emerald-50 border border-emerald-200 rounded-[14px] px-4 py-3 text-xs sm:text-sm text-emerald-950 leading-relaxed">
+            <p className="font-bold">
+              {lang === 'en'
+                ? `Latest Worker Bundle: ${bundle.workerVersion || 'latest'} · Schema v${bundle.schemaVersion || '6'} (${bundle.tableCount ?? 0} tables)`
+                : `Bundle Worker Terbaru: ${bundle.workerVersion || 'terbaru'} · Skema v${bundle.schemaVersion || '6'} (${bundle.tableCount ?? 0} tabel)`}
+            </p>
+            <p className="mt-1 text-emerald-900">
+              {lang === 'en'
+                ? 'Always synced directly from schema.sql, wrangler.toml, and server/logsWorker.ts — including automatic D1 bootstrap on first visit to logs.my.id, [assets] routing, and POST /api/track-reader (interaction-gated human reader counter).'
+                : 'Selalu tersinkron langsung dari schema.sql, wrangler.toml, dan server/logsWorker.ts — mencakup auto-bootstrap D1 saat halaman logs.my.id pertama kali dibuka, routing [assets], serta POST /api/track-reader (penghitung pembaca manusia berbasis interaksi).'}
+            </p>
+            {bundle.schemaTables && bundle.schemaTables.length > 0 ? (
+              <p className="mt-1.5 font-mono text-[11px] text-emerald-800/90 break-words">
+                {lang === 'en' ? 'Tables: ' : 'Tabel: '}
+                {bundle.schemaTables.join(', ')}
+              </p>
+            ) : null}
+          </div>
           {[
-            { key: 'wrangler', label: 'wrangler.toml', content: bundle.wranglerToml, ext: 'toml' },
-            { key: 'schema', label: 'schema.sql', content: bundle.schemaSql, ext: 'sql' },
-            { key: 'worker', label: 'worker.js', content: bundle.workerJs, ext: 'js' },
+            {
+              key: 'wrangler',
+              label: 'wrangler.toml',
+              meta: `name = ${bundle.workerName || 'logsmyid'} · [assets] + D1`,
+              content: bundle.wranglerToml,
+              ext: 'toml',
+            },
+            {
+              key: 'schema',
+              label: 'schema.sql',
+              meta: [
+                `v${bundle.schemaVersion || '6'}`,
+                `${bundle.tableCount ?? 0} ${lang === 'en' ? 'tables' : 'tabel'}`,
+                bundle.schemaSizeBytes
+                  ? `${Math.max(1, Math.round(bundle.schemaSizeBytes / 1024))} KB`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              content: bundle.schemaSql,
+              ext: 'sql',
+            },
+            {
+              key: 'worker',
+              label: 'worker.js',
+              meta: [
+                bundle.workerVersion || '',
+                bundle.workerSizeBytes
+                  ? `${Math.max(1, Math.round(bundle.workerSizeBytes / 1024))} KB`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              content: bundle.workerJs,
+              ext: 'js',
+            },
           ].map((file) => (
             <div key={file.key} className="bg-slate-900 text-slate-100 rounded-[14px] overflow-hidden">
               <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2 flex-wrap">
-                <span className="font-mono text-xs text-slate-300">{file.label}</span>
+                <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                  <span className="font-mono text-xs text-slate-200 font-semibold">{file.label}</span>
+                  {file.meta ? (
+                    <span className="font-mono text-[11px] text-emerald-400">{file.meta}</span>
+                  ) : null}
+                </div>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -199,6 +264,12 @@ export function SetupDeployPage({ lang, onBack }: SetupDeployPageProps) {
               </pre>
             </div>
           ))}
+        </div>
+      ) : bundleLoaded ? (
+        <div className="bg-slate-50 border border-slate-200 rounded-[14px] px-4 py-3 text-xs sm:text-sm text-slate-600 leading-relaxed">
+          {lang === 'en'
+            ? 'Deploy bundle download is served by the local development server (/api/deploy-bundle). In the repository, run npm run db:bootstrap to sync D1 schema v6 and generate worker.js from server/logsWorker.ts.'
+            : 'Unduhan berkas deploy disajikan melalui server pengembangan lokal (/api/deploy-bundle). Dari repositori, jalankan npm run db:bootstrap untuk sinkronisasi skema D1 v6 dan hasilkan worker.js terbaru dari server/logsWorker.ts.'}
         </div>
       ) : null}
     </main>

@@ -84,7 +84,7 @@ type RouteState =
 function parseRoute(pathname: string, search = ''): RouteState {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/admin' || clean.startsWith('/admin/')) return { view: 'admin' };
-  if (clean.startsWith('/setup')) return { view: 'setup' };
+  if (clean === '/setupLogsMyId' || clean.startsWith('/setupLogsMyId/')) return { view: 'setup' };
   if (clean === '/panduan' || clean === '/faq') {
     return { view: 'guide', slug: clean.slice(1) as GuideSlug };
   }
@@ -1182,19 +1182,6 @@ export default function App() {
                   Admin
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={() => navigate('/setup')}
-                className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  showFrontpage
-                    ? 'hover:text-white'
-                    : route.view === 'setup'
-                      ? 'text-emerald-700'
-                      : 'hover:text-emerald-700'
-                }`}
-              >
-                {lang === 'en' ? 'Setup D1' : 'Setup D1'}
-              </button>
             </nav>
 
             {user ? (
@@ -1236,7 +1223,7 @@ export default function App() {
                   clientId={config.googleClientId}
                   lang={lang}
                   onCredential={handleGoogleCredential}
-                  onMissingConfigClick={() => navigate('/setup')}
+                  onMissingConfigClick={() => navigate('/setupLogsMyId')}
                 />
               </div>
             )}
@@ -1305,7 +1292,7 @@ export default function App() {
               onNextTheme={() => setHeroThemeIdx((i) => (i + 1) % LOGS_HERO_THEMES.length)}
               onGoogleCredential={handleGoogleCredential}
               onDemoLogin={handleDemoLogin}
-              onSetupClick={() => navigate('/setup')}
+              onSetupClick={() => navigate('/setupLogsMyId')}
               onJumpToDemo={() => scrollToSection('live-demo')}
             />
 
@@ -1511,7 +1498,7 @@ export default function App() {
             <FrontpageSections
               lang={lang}
               onStartClick={() =>
-                config.googleClientId ? scrollToSection('hero-top') : navigate('/setup')
+                config.googleClientId ? scrollToSection('hero-top') : navigate('/setupLogsMyId')
               }
               onNavigate={navigate}
             />

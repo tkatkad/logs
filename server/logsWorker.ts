@@ -5,11 +5,12 @@ import {
   SITE_ORIGIN,
 } from '../src/seo/routeSeo.ts';
 
-export const LOGS_WORKER_VERSION = '2026.12.28-logs-v8';
+export const LOGS_WORKER_VERSION = '2026.12.28-logs-v10';
+export const LOGS_SCHEMA_VERSION = '6';
 export const LOGS_DB_NAME = 'logsmyid-db';
 export const LOGS_DB_ID = '3d154727-2bfe-4f7a-b653-f0dd236d3dce';
 
-export const WRANGLER_TOML_CONTENT = `name = "logs-my-id"
+export const WRANGLER_TOML_CONTENT = `name = "logsmyid"
 main = "worker.js"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
@@ -42,7 +43,7 @@ run_worker_first = [
   "/privasi",
   "/ketentuan",
   "/disclaimer",
-  "/setup",
+  "/setupLogsMyId",
   "/admin*"
 ]
 
@@ -3368,6 +3369,7 @@ export default {
           "Disallow: /admin",
           "Disallow: /admin/",
           "Disallow: /api/",
+          "Disallow: /setup",
           "Sitemap: ${SITE_ORIGIN}/sitemap.xml",
         ].join("\\n") + "\\n",
         { status: 200, headers: { "Content-Type": "text/plain; charset=utf-8" } }
@@ -3383,7 +3385,6 @@ export default {
         ["${SITE_ORIGIN}/faq", "monthly", "0.8"],
         ["${SITE_ORIGIN}/tentang", "monthly", "0.7"],
         ["${SITE_ORIGIN}/kontak", "monthly", "0.6"],
-        ["${SITE_ORIGIN}/setup", "monthly", "0.6"],
         ["${SITE_ORIGIN}/privasi", "monthly", "0.5"],
         ["${SITE_ORIGIN}/ketentuan", "monthly", "0.5"],
         ["${SITE_ORIGIN}/disclaimer", "monthly", "0.5"],
@@ -3417,6 +3418,11 @@ export default {
         headers.set("X-Content-Type-Options", "nosniff");
         headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
         headers.set("Content-Security-Policy", "object-src 'none'; base-uri 'self'");
+        const cleanHtmlPath = path.replace(/\\/+$/, "") || "/";
+        if (cleanHtmlPath === "/setupLogsMyId" || cleanHtmlPath.startsWith("/setupLogsMyId/") || cleanHtmlPath === "/admin" || cleanHtmlPath.startsWith("/admin/")) {
+          headers.set("X-Robots-Tag", "noindex, nofollow, noarchive");
+          headers.set("Cache-Control", "no-store");
+        }
         return new Response(injected, { status: assetRes.status, headers });
       }
       return assetRes;
@@ -3566,20 +3572,31 @@ async function injectWorkerSeoHtml(htmlTemplate, rawPath, env) {
       lead: "Jawaban atas pertanyaan umum seputar privasi bawaan, akun Google, /grup, /gariswaktu, dan ekspor data.",
       sections: WORKER_FAQ_ITEMS.map((f) => ({ heading: f.question, body: f.answer })),
     };
-  } else if (clean === "/tentang" || clean === "/kontak" || clean === "/privasi" || clean === "/ketentuan" || clean === "/disclaimer" || clean === "/setup") {
+  } else if (clean === "/setupLogsMyId" || clean.startsWith("/setupLogsMyId/")) {
+    seo = {
+      canonicalPath: "/setupLogsMyId",
+      title: "Setup — logs.my.id",
+      description: "Halaman konfigurasi dan deploy internal.",
+      ogType: "website",
+      robots: "noindex, nofollow, noarchive",
+      jsonLd: [],
+      heading: "Halaman Setup Internal",
+      lead: "Halaman ini tidak diindeks oleh mesin pencari.",
+      sections: [],
+    };
+  } else if (clean === "/tentang" || clean === "/kontak" || clean === "/privasi" || clean === "/ketentuan" || clean === "/disclaimer") {
     const map = {
       "/tentang": ["Tentang logs.my.id — Misi & Arsitek Utama Andreas Wikan", "Mengenal visi logs.my.id sebagai jurnal harian dan pencatat keuangan kalender 31 hari yang tenang, privat secara bawaan, dan dirancang oleh Andreas Wikan.", "Tentang Kami"],
       "/kontak": ["Kontak Resmi & Dukungan Pengguna — logs.my.id", "Hubungi pengelola logs.my.id melalui email admin@logs.my.id untuk bantuan akun Google, permintaan ekspor/penghapusan data, atau pelaporan penyalahgunaan.", "Kontak"],
       "/privasi": ["Kebijakan Privasi & Perlindungan Data — logs.my.id", "Transparansi pemrosesan data Google Sign-In, penyimpanan catatan di Cloudflare D1, pembatasan IP ter-hash sesuai UU PDP, serta pengaturan cookie Google AdSense.", "Kebijakan Privasi"],
       "/ketentuan": ["Syarat & Ketentuan Penggunaan Layanan — logs.my.id", "Ketentuan resmi penggunaan aplikasi catatan harian logs.my.id, aturan halaman publik /@username, hak kepemilikan catatan pengguna, dan kebijakan anti-spam.", "Syarat & Ketentuan"],
       "/disclaimer": ["Disclaimer & Batasan Tanggung Jawab — logs.my.id", "Penafian resmi terkait sifat catatan pribadi keuangan maupun kesehatan pada logs.my.id serta batasan tanggung jawab atas konten publik pengguna.", "Disclaimer"],
-      "/setup": ["Panduan Setup Cloudflare D1, Worker & Google OAuth — logs.my.id", "Dokumentasi teknis instalasi logs.my.id menggunakan Cloudflare Worker, database D1 SQLite, Google Identity Services, dan Turnstile anti-spam.", "Panduan Setup D1"],
     }[clean];
     seo = {
       canonicalPath: clean,
       title: map[0],
       description: map[1],
-      ogType: clean === "/setup" ? "article" : "website",
+      ogType: "website",
       robots: "index, follow",
       jsonLd: [orgSchema, workerBreadcrumb([{ name: "Beranda", path: "/" }, { name: map[2], path: clean }])],
       heading: map[2] + " — logs.my.id",

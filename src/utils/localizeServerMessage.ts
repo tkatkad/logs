@@ -11,8 +11,8 @@ const EXACT_SERVER_MSG_EN: Record<string, string> = {
   'Terlalu banyak percobaan. Coba lagi sebentar lagi.':
     'Too many attempts. Please try again shortly.',
   'Pasangan kunci Turnstile belum lengkap.': 'Turnstile keys are not fully configured.',
-  'Pasangan kunci Turnstile belum lengkap di server. Cek /setup dan doku.key.md.':
-    'Turnstile key pair is incomplete on the server. Check /setup and doku.key.md.',
+  'Pasangan kunci Turnstile belum lengkap di server. Cek konfigurasi server dan doku.key.md.':
+    'Turnstile key pair is incomplete on the server. Check server configuration and doku.key.md.',
   'Verifikasi anti-spam gagal.': 'Anti-spam verification failed.',
   'Verifikasi anti-spam Turnstile gagal.': 'Turnstile anti-spam verification failed.',
   'OAuth belum dikonfigurasi.': 'Google OAuth is not configured.',

@@ -20,7 +20,7 @@ Cloudflare Workers (logs-my-id / worker.js)
 > - Repositori ini memiliki dua mode runtime:
 >   1. **Cloudflare Worker (`worker.js` + `dist/` + Cloudflare D1):** Untuk hosting produksi *serverless* penuh di Cloudflare.
 >   2. **Node.js / Express (`server.ts`):** Untuk pengembangan lokal (`npm run dev`) atau self-hosted VPS/Docker.
-> - Fitur inti di **Cloudflare Worker** mencakup catatan kalender 31 hari, Money Insights Mini, login Google + Turnstile, `/grup`, `/gariswaktu` dengan moderasi komentar dua lapis, ekspor JSON/CSV, serta `/setup` (`readiness`). Fitur manajemen global `/admin` dengan wajib TOTP 2FA saat ini tersedia lengkap di runtime `server.ts` (dan tabelnya sudah disiapkan di `schema.sql` v5 untuk sinkronisasi).
+> - Fitur inti di **Cloudflare Worker** mencakup catatan kalender 31 hari, Money Insights Mini, login Google + Turnstile, `/grup`, `/gariswaktu` dengan moderasi komentar dua lapis, ekspor JSON/CSV, serta `/setupLogsMyId` (`readiness`, `noindex/nofollow`). Fitur manajemen global `/admin` dengan wajib TOTP 2FA saat ini tersedia lengkap di runtime `server.ts` (dan tabelnya sudah disiapkan di `schema.sql` v6 untuk sinkronisasi).
 
 ---
 
@@ -131,7 +131,7 @@ Source code Cloudflare Worker tersimpan terpusat di `server/logsWorker.ts` (`get
 npx tsx -e "import fs from 'node:fs'; import { getLogsWorkerSource } from './server/logsWorker.ts'; fs.writeFileSync('worker.js', getLogsWorkerSource(), 'utf8'); console.log('worker.js generated:', fs.statSync('worker.js').size, 'bytes');"
 ```
 
-*(Alternatif: saat menjalankan `npm run dev`, Anda juga bisa mengunduh `worker.js` dari menu `/setup` atau endpoint `GET /api/deploy-bundle`.)*
+*(Alternatif: saat menjalankan `npm run dev`, Anda juga bisa mengunduh `worker.js` dari menu `/setupLogsMyId` atau endpoint `GET /api/deploy-bundle`.)*
 
 ### Sesuaikan `wrangler.toml`
 
@@ -171,7 +171,7 @@ run_worker_first = [
   "/privasi",
   "/ketentuan",
   "/disclaimer",
-  "/setup",
+  "/setupLogsMyId",
   "/admin*"
 ]
 
@@ -349,7 +349,7 @@ Setelah `wrangler deploy` selesai, periksa endpoint & fitur berikut pada domain 
    ```bash
    curl -s https://logs.my.id/api/readiness
    ```
-   Atau buka `https://logs.my.id/setup` di browser untuk melihat status setiap tahapan (`Siap` / `Perlu dilengkapi`).
+   Atau buka `https://logs.my.id/setupLogsMyId` di browser untuk melihat status setiap tahapan (`Siap` / `Perlu dilengkapi`).
 3. **Cek Halaman Depan & Aset Gambar:**
    - Buka `https://logs.my.id/` → pastikan hero tampil normal dan gambar termuat tanpa error 404.
 4. **Cek Login Google + Turnstile + D1 Write:**

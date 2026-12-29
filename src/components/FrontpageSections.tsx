@@ -89,21 +89,13 @@ export function FrontpageSections({ lang, onStartClick, onNavigate }: FrontpageS
               >
                 /grup
               </a>
-              {', '}
+              {isEn ? ' or ' : ' atau '}
               <a
                 href="/gariswaktu"
                 onClick={handleLink('/gariswaktu')}
                 className="font-semibold text-emerald-700 hover:underline"
               >
                 /gariswaktu
-              </a>
-              {isEn ? ', or ' : ', atau '}
-              <a
-                href="/setup"
-                onClick={handleLink('/setup')}
-                className="font-semibold text-emerald-700 hover:underline"
-              >
-                {isEn ? 'D1 Setup' : 'Panduan Setup D1'}
               </a>
               {'.'}
             </p>

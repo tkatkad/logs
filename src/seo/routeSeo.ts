@@ -421,38 +421,23 @@ export function resolveRouteSeo(rawPathname: string, lang: 'id' | 'en' = 'id'): 
     };
   }
 
-  if (clean === '/setup') {
-    const breadcrumbs: BreadcrumbItem[] = [
-      { name: isEn ? 'Home' : 'Beranda', path: '/' },
-      { name: isEn ? 'D1 Setup Guide' : 'Panduan Setup D1', path: '/setup' },
-    ];
+  if (clean === '/setupLogsMyId') {
     return {
-      canonicalPath: '/setup',
-      title: isEn
-        ? 'Cloudflare D1, Worker & Google OAuth Setup Guide — logs.my.id'
-        : 'Panduan Setup Cloudflare D1, Worker & Google OAuth — logs.my.id',
+      canonicalPath: '/setupLogsMyId',
+      title: isEn ? 'Setup — logs.my.id' : 'Setup — logs.my.id',
       description: isEn
-        ? 'Technical deployment documentation for logs.my.id using Cloudflare Workers, D1 SQLite database, Google Identity Services, and Turnstile protection.'
-        : 'Dokumentasi teknis instalasi logs.my.id menggunakan Cloudflare Worker, database D1 SQLite, Google Identity Services, dan Turnstile anti-spam.',
-      ogType: 'article',
+        ? 'Internal configuration and deployment page.'
+        : 'Halaman konfigurasi dan deploy internal.',
+      ogType: 'website',
       ogImage: DEFAULT_OG_IMAGE,
-      robots: 'index, follow',
-      breadcrumbs,
-      jsonLd: [buildWebSiteSchema(lang), buildBreadcrumbSchema(breadcrumbs)],
-      crawlerHeading: isEn
-        ? 'Cloudflare D1 & Google OAuth Setup Guide — logs.my.id'
-        : 'Panduan Setup Cloudflare D1 & Google OAuth — logs.my.id',
+      robots: 'noindex, nofollow, noarchive',
+      breadcrumbs: [],
+      jsonLd: [],
+      crawlerHeading: isEn ? 'Internal Setup Page' : 'Halaman Setup Internal',
       crawlerLead: isEn
-        ? 'wrangler.toml configuration, D1 SQLite schema tables, and required secrets for running logs.my.id on Cloudflare edge.'
-        : 'Berkas konfigurasi wrangler.toml, skema tabel SQLite D1, dan daftar secret yang diperlukan untuk menjalankan logs.my.id di jaringan edge Cloudflare.',
-      crawlerSections: [
-        {
-          heading: isEn ? 'Cloudflare Worker + D1 Architecture' : 'Arsitektur Cloudflare Worker + D1',
-          body: isEn
-            ? 'Built on Cloudflare D1 distributed SQLite with parameterized queries, HttpOnly session security, and Cloudflare Turnstile.'
-            : 'Menggunakan database SQLite terdistribusi Cloudflare D1 dengan query terparameter serta proteksi sesi HttpOnly dan Cloudflare Turnstile.',
-        },
-      ],
+        ? 'This page is restricted from search indexing.'
+        : 'Halaman ini tidak diindeks oleh mesin pencari.',
+      crawlerSections: [],
     };
   }
 
