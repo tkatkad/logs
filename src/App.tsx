@@ -420,14 +420,22 @@ export default function App() {
     upsertMeta('name', 'description', seo.description);
     upsertMeta('name', 'robots', seo.robots);
     upsertMeta('property', 'og:type', seo.ogType);
+    upsertMeta('property', 'og:locale', lang === 'en' ? 'en_US' : 'id_ID');
+    upsertMeta('property', 'og:locale:alternate', lang === 'en' ? 'id_ID' : 'en_US');
     upsertMeta('property', 'og:url', canonicalUrl);
     upsertMeta('property', 'og:title', seo.title);
     upsertMeta('property', 'og:description', seo.description);
     upsertMeta('property', 'og:image', seo.ogImage);
+    const imgAlt =
+      lang === 'en'
+        ? 'logs.my.id — Calm 31-day calendar daily journal'
+        : 'logs.my.id — Jurnal harian dan kalender 31 hari yang tenang';
+    upsertMeta('property', 'og:image:alt', imgAlt);
     upsertMeta('name', 'twitter:card', 'summary_large_image');
     upsertMeta('name', 'twitter:title', seo.title);
     upsertMeta('name', 'twitter:description', seo.description);
     upsertMeta('name', 'twitter:image', seo.ogImage);
+    upsertMeta('name', 'twitter:image:alt', imgAlt);
 
     let canonicalLink = document.head.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
     if (!canonicalLink) {

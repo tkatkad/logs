@@ -10,7 +10,10 @@
     "lint": "tsc --noEmit",
     "check:env": "tsx server/checkEnvCli.ts",
     "db:bootstrap": "tsx server/bootstrapD1Cli.ts",
-    "db:bootstrap:local": "tsx server/bootstrapD1Cli.ts --local"
+    "db:bootstrap:local": "tsx server/bootstrapD1Cli.ts --local",
+    "db:seed:generate": "tsx server/seedD1Cli.ts",
+    "db:seed:live": "tsx server/seedD1Cli.ts --execute --remote",
+    "db:seed:local": "tsx server/seedD1Cli.ts --execute --local"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

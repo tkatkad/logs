@@ -379,116 +379,119 @@ export function DayDetailPanel({
                 const amtType = getCategoryAmountType(it.category, customCategories);
                 const isIncome = amtType === 'income';
                 const meta = getCategoryMeta(it.category, customCategories);
+                const readerCount = Math.max(0, it.reader_count ?? 0);
+                const isoDateTime = `${it.entry_date}T${it.entry_time}:00`;
                 return (
-                  <li
-                    key={it.id}
-                    className="px-4 py-3.5 grid grid-cols-1 sm:grid-cols-[54px_minmax(0,1fr)] gap-1.5 sm:gap-3 items-start hover:bg-slate-50/50 transition-colors"
-                  >
-                    <div className="flex sm:block items-baseline gap-2 font-mono text-[13px] font-bold text-slate-900 tabular-nums pt-0.5">
-                      {it.entry_time}
-                      <span className="font-sans text-[10.5px] font-medium text-slate-500 sm:block sm:mt-0.5">
-                        {formatDayMonth(it.entry_date, lang)}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
-                        <div className="inline-flex items-center gap-1.5 text-xs">
-                          <span
-                            aria-hidden="true"
-                            className={`h-1.5 w-1.5 rounded-full ${meta.dot}`}
-                          />
-                          <span className={`font-semibold ${meta.text}`}>
-                            {catLabel(it.category, lang, customCategories)}
-                          </span>
-                          {!readOnly && !it.is_public ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                              · <Lock className="h-3 w-3" /> {lang === 'en' ? 'Private' : 'Privat'}
-                            </span>
-                          ) : null}
-                        </div>
-                        {!hideAmounts && amtType !== 'none' && it.amount > 0 ? (
-                          <span
-                            className={`font-mono text-xs font-semibold tabular-nums ${
-                              isIncome ? 'text-green-700' : 'text-amber-800'
-                            }`}
-                          >
-                            {isIncome ? '+' : '-'}
-                            {formatCurrency(it.amount, normCurrency)}
-                          </span>
-                        ) : null}
+                  <li key={it.id}>
+                    <article className="px-4 py-3.5 grid grid-cols-1 sm:grid-cols-[54px_minmax(0,1fr)] gap-1.5 sm:gap-3 items-start hover:bg-slate-50/50 transition-colors">
+                      <div
+                        data-nosnippet=""
+                        className="flex sm:block items-baseline gap-2 font-mono text-[13px] font-bold text-slate-900 tabular-nums pt-0.5"
+                      >
+                        <time dateTime={isoDateTime}>{it.entry_time}</time>
+                        <span className="font-sans text-[10.5px] font-medium text-slate-500 sm:block sm:mt-0.5">
+                          {formatDayMonth(it.entry_date, lang)}
+                        </span>
                       </div>
-
-                      <p className="text-[13.5px] text-slate-700 leading-relaxed break-words">
-                        {it.note}
-                      </p>
-
-                      <div className="mt-2 flex items-center justify-between gap-2 flex-wrap text-[11.5px] text-slate-500">
-                        <div className="inline-flex items-center gap-2.5 flex-wrap">
-                          <span className="tabular-nums">
-                            {formatShortDate(it.entry_date, lang)}, {it.entry_time}
-                          </span>
-                          {it.is_public ? (
+                      <div className="min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
+                          <div className="inline-flex items-center gap-1.5 text-xs">
                             <span
-                              className="inline-flex items-center gap-1 text-[11px] tabular-nums text-slate-400"
-                              title={
-                                lang === 'en'
-                                  ? `${Math.max(0, it.reader_count ?? 0)} real human ${(it.reader_count ?? 0) === 1 ? 'reader' : 'readers'}`
-                                  : `${Math.max(0, it.reader_count ?? 0)} pembaca manusia`
-                              }
-                              aria-label={
-                                lang === 'en'
-                                  ? `${Math.max(0, it.reader_count ?? 0)} readers`
-                                  : `${Math.max(0, it.reader_count ?? 0)} pembaca`
-                              }
+                              aria-hidden="true"
+                              className={`h-1.5 w-1.5 rounded-full ${meta.dot}`}
+                            />
+                            <span className={`font-semibold ${meta.text}`}>
+                              {catLabel(it.category, lang, customCategories)}
+                            </span>
+                            {!readOnly && !it.is_public ? (
+                              <span
+                                data-nosnippet=""
+                                className="inline-flex items-center gap-1 text-[11px] text-slate-400"
+                              >
+                                · <Lock className="h-3 w-3" /> {lang === 'en' ? 'Private' : 'Privat'}
+                              </span>
+                            ) : null}
+                          </div>
+                          {!hideAmounts && amtType !== 'none' && it.amount > 0 ? (
+                            <span
+                              data-nosnippet=""
+                              className={`font-mono text-xs font-semibold tabular-nums ${
+                                isIncome ? 'text-green-700' : 'text-amber-800'
+                              }`}
                             >
-                              <Eye className="h-3 w-3" aria-hidden="true" />
-                              <span>
-                                {Math.max(0, it.reader_count ?? 0).toLocaleString(
-                                  lang === 'en' ? 'en-US' : 'id-ID',
-                                )}
-                              </span>
-                              <span>
-                                {lang === 'en'
-                                  ? (it.reader_count ?? 0) === 1
-                                    ? 'read'
-                                    : 'reads'
-                                  : 'dibaca'}
-                              </span>
+                              {isIncome ? '+' : '-'}
+                              {formatCurrency(it.amount, normCurrency)}
                             </span>
                           ) : null}
                         </div>
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => onShareEntry(it)}
-                            className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
-                          >
-                            <Share2 className="h-3 w-3" />
-                            {lang === 'en' ? 'Share' : 'Bagikan'}
-                          </button>
-                          {!readOnly && onUpdateEntry ? (
+
+                        <p className="text-[13.5px] text-slate-700 leading-relaxed break-words">
+                          {it.note}
+                        </p>
+
+                        <div
+                          data-nosnippet=""
+                          className="mt-2 flex items-center justify-between gap-2 flex-wrap text-[11.5px] text-slate-500"
+                        >
+                          <div className="inline-flex items-center gap-2.5 flex-wrap">
+                            <time dateTime={isoDateTime} className="tabular-nums">
+                              {formatShortDate(it.entry_date, lang)}, {it.entry_time}
+                            </time>
+                            {it.is_public && readerCount > 0 ? (
+                              <span
+                                data-nosnippet=""
+                                className="inline-flex items-center gap-1 text-[11px] tabular-nums text-slate-400"
+                                title={
+                                  lang === 'en'
+                                    ? `${readerCount} real human ${readerCount === 1 ? 'reader' : 'readers'}`
+                                    : `${readerCount} pembaca manusia`
+                                }
+                                aria-label={
+                                  lang === 'en'
+                                    ? `${readerCount} ${readerCount === 1 ? 'reader' : 'readers'}`
+                                    : `${readerCount} pembaca`
+                                }
+                              >
+                                <Eye className="h-3 w-3" aria-hidden="true" />
+                                <span>
+                                  {readerCount.toLocaleString(lang === 'en' ? 'en-US' : 'id-ID')}
+                                </span>
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="inline-flex items-center gap-1">
                             <button
                               type="button"
-                              onClick={() => startEdit(it)}
+                              onClick={() => onShareEntry(it)}
                               className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
                             >
-                              <Pencil className="h-3 w-3" />
-                              {lang === 'en' ? 'Edit' : 'Edit'}
+                              <Share2 className="h-3 w-3" />
+                              {lang === 'en' ? 'Share' : 'Bagikan'}
                             </button>
-                          ) : null}
-                          {!readOnly && onDeleteEntry ? (
-                            <button
-                              type="button"
-                              onClick={() => onDeleteEntry(it.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-semibold text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                              {lang === 'en' ? 'Delete' : 'Hapus'}
-                            </button>
-                          ) : null}
+                            {!readOnly && onUpdateEntry ? (
+                              <button
+                                type="button"
+                                onClick={() => startEdit(it)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                {lang === 'en' ? 'Edit' : 'Edit'}
+                              </button>
+                            ) : null}
+                            {!readOnly && onDeleteEntry ? (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteEntry(it.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11.5px] font-semibold text-rose-700 hover:bg-rose-50 rounded-md transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                {lang === 'en' ? 'Delete' : 'Hapus'}
+                              </button>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
-                    </div>
+                    </article>
                   </li>
                 );
               })

@@ -5,7 +5,7 @@ import {
   SITE_ORIGIN,
 } from '../src/seo/routeSeo.ts';
 
-export const LOGS_WORKER_VERSION = '2026.12.28-logs-v10';
+export const LOGS_WORKER_VERSION = '2026.12.28-logs-v12';
 export const LOGS_SCHEMA_VERSION = '6';
 export const LOGS_DB_NAME = 'logsmyid-db';
 export const LOGS_DB_ID = '3d154727-2bfe-4f7a-b653-f0dd236d3dce';
@@ -2804,16 +2804,17 @@ export default {
       const rawScope = String(url.searchParams.get("scope") || "public").trim().toLowerCase();
       const scope = TENANT_VISIBILITY_SET.has(rawScope) ? rawScope : "public";
 
+      const nowTs = nowSec();
       let rows = [];
       if (scope === "public") {
         const res = await env.DB.prepare(
           \`SELECT c.*, t.slug AS tenant_slug, t.name AS tenant_name
            FROM gariswaktu_cards c
            LEFT JOIN tenants t ON t.id = c.tenant_id
-           WHERE c.status = 'active' AND c.visibility_scope = 'public'
+           WHERE c.status = 'active' AND c.visibility_scope = 'public' AND c.created_at <= ?
            ORDER BY c.updated_at DESC, c.created_at DESC, c.id DESC
            LIMIT ?\`
-        ).bind(GARISWAKTU_RULES.MAX_PUBLIC_CARDS).all();
+        ).bind(nowTs, GARISWAKTU_RULES.MAX_PUBLIC_CARDS).all();
         rows = res.results || [];
       } else if (scope === "friends") {
         if (!sess) return json({ error: "Silakan login untuk melihat garis waktu teman." }, 401);
@@ -2821,13 +2822,13 @@ export default {
           \`SELECT c.*, t.slug AS tenant_slug, t.name AS tenant_name
            FROM gariswaktu_cards c
            LEFT JOIN tenants t ON t.id = c.tenant_id
-           WHERE c.status = 'active' AND c.visibility_scope = 'friends'
+           WHERE c.status = 'active' AND c.visibility_scope = 'friends' AND c.created_at <= ?
              AND (c.user_id = ? OR EXISTS (
                SELECT 1 FROM user_friends uf WHERE uf.user_id = ? AND uf.friend_user_id = c.user_id AND uf.status = 'active'
              ))
            ORDER BY c.updated_at DESC, c.created_at DESC, c.id DESC
            LIMIT ?\`
-        ).bind(sess.user.id, sess.user.id, GARISWAKTU_RULES.MAX_PUBLIC_CARDS).all();
+        ).bind(nowTs, sess.user.id, sess.user.id, GARISWAKTU_RULES.MAX_PUBLIC_CARDS).all();
         rows = res.results || [];
       } else if (scope === "tenant") {
         if (!sess) return json({ error: "Silakan login untuk melihat garis waktu grup." }, 401);
@@ -2841,10 +2842,10 @@ export default {
           \`SELECT c.*, t.slug AS tenant_slug, t.name AS tenant_name
            FROM gariswaktu_cards c
            LEFT JOIN tenants t ON t.id = c.tenant_id
-           WHERE c.status = 'active' AND c.visibility_scope = 'tenant' AND c.tenant_id = ?
+           WHERE c.status = 'active' AND c.visibility_scope = 'tenant' AND c.tenant_id = ? AND c.created_at <= ?
            ORDER BY c.updated_at DESC, c.created_at DESC, c.id DESC
            LIMIT ?\`
-        ).bind(tenant.id, GARISWAKTU_RULES.MAX_PUBLIC_CARDS).all();
+        ).bind(tenant.id, nowTs, GARISWAKTU_RULES.MAX_PUBLIC_CARDS).all();
         rows = res.results || [];
       }
 
@@ -3626,13 +3627,26 @@ async function injectWorkerSeoHtml(htmlTemplate, rawPath, env) {
       } else {
         const dName = String(row.display_name || ("@" + row.username));
         const bioStr = String(row.bio || "");
+        const profileSchema = {
+          "@context": "https://schema.org",
+          "@type": "ProfilePage",
+          name: dName + " (@" + row.username + ") — logs.my.id",
+          url: "${SITE_ORIGIN}/@" + row.username,
+          inLanguage: "id-ID",
+          mainEntity: {
+            "@type": "Person",
+            name: dName,
+            alternateName: "@" + row.username,
+            ...(bioStr ? { description: bioStr } : {}),
+          },
+        };
         seo = {
           canonicalPath: "/@" + row.username,
           title: dName + " (@" + row.username + ") — logs.my.id",
-          description: bioStr ? bioStr.slice(0, 120) + " — Catatan kalender publik @" + row.username + " di logs.my.id." : "Halaman kalender publik @" + row.username + " di logs.my.id.",
+          description: bioStr ? bioStr.slice(0, 115) + " — Catatan kalender publik @" + row.username + " di logs.my.id." : "Halaman kalender publik @" + row.username + " di logs.my.id.",
           ogType: "website",
           robots: "index, follow",
-          jsonLd: [siteSchema, workerBreadcrumb([{ name: "Beranda", path: "/" }, { name: "@" + row.username, path: "/@" + row.username }])],
+          jsonLd: [profileSchema, workerBreadcrumb([{ name: "Beranda", path: "/" }, { name: "@" + row.username, path: "/@" + row.username }])],
           heading: dName + " (@" + row.username + ")",
           lead: bioStr || "Kalender aktivitas publik opsional yang dikendalikan pemilik akun.",
           sections: [],
@@ -3650,16 +3664,19 @@ async function injectWorkerSeoHtml(htmlTemplate, rawPath, env) {
     '<meta property="og:type" content="' + workerEscapeAttr(seo.ogType) + '" />',
     '<meta property="og:site_name" content="${SITE_NAME}" />',
     '<meta property="og:locale" content="id_ID" />',
+    '<meta property="og:locale:alternate" content="en_US" />',
     '<meta property="og:url" content="' + workerEscapeAttr(canonicalUrl) + '" />',
     '<meta property="og:title" content="' + workerEscapeAttr(seo.title) + '" />',
     '<meta property="og:description" content="' + workerEscapeAttr(seo.description) + '" />',
     '<meta property="og:image" content="${DEFAULT_OG_IMAGE}" />',
+    '<meta property="og:image:alt" content="logs.my.id — Jurnal harian dan kalender 31 hari yang tenang" />',
     '<meta property="og:image:width" content="1200" />',
     '<meta property="og:image:height" content="630" />',
     '<meta name="twitter:card" content="summary_large_image" />',
     '<meta name="twitter:title" content="' + workerEscapeAttr(seo.title) + '" />',
     '<meta name="twitter:description" content="' + workerEscapeAttr(seo.description) + '" />',
     '<meta name="twitter:image" content="${DEFAULT_OG_IMAGE}" />',
+    '<meta name="twitter:image:alt" content="logs.my.id — Jurnal harian dan kalender 31 hari yang tenang" />',
     ...seo.jsonLd.map((s, idx) => '<script type="application/ld+json" data-seo-jsonld="' + idx + '">' + workerSafeJsonLd(s) + "</script>"),
   ].join("\\n    ");
 

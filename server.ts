@@ -66,6 +66,7 @@ import {
   EARLY_ADOPTER_GROUPS,
   EARLY_ADOPTER_TIMELINE_CARDS,
 } from './server/earlyAdopters.ts';
+import { buildSeedPack } from './server/seedPackGenerator.ts';
 import {
   csvSafeCellEnhanced,
   detectDangerousHtmlOrJs,
@@ -1591,6 +1592,59 @@ async function createApp() {
       schemaSql,
       workerJs,
     });
+  });
+
+  app.post('/api/seed-bundle', (req, res) => {
+    const netKey = `seedbundle:${hashNetwork(req) || 'local'}`;
+    if (!checkRateLimit(netKey, 30, 300)) {
+      res.status(429).json({ error: 'Terlalu banyak permintaan paket seed. Coba lagi sebentar lagi.' });
+      return;
+    }
+
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawSplit = (body.timeSplit || {}) as Record<string, unknown>;
+      const includeBase = body.includeBase !== false;
+      const extraUsersCount = Math.max(0, Math.min(500, Math.floor(Number(body.extraUsersCount ?? 0) || 0)));
+      const includePlannedPosts = body.includePlannedPosts !== false;
+
+      if (!includeBase && extraUsersCount === 0 && !includePlannedPosts) {
+        res.status(400).json({ error: 'Pilih minimal satu opsi seeder atau planned posts.' });
+        return;
+      }
+
+      const pack = buildSeedPack({
+        includeBase,
+        extraUsersCount,
+        includePlannedPosts,
+        plannedMode: body.plannedMode === 'total' ? 'total' : 'per_100_users',
+        postsPer100Users: Number(body.postsPer100Users ?? 900) || 900,
+        totalPlannedPosts: Number(body.totalPlannedPosts ?? 900) || 900,
+        days: Number(body.days ?? 30) || 30,
+        authorsPerDay: Number(body.authorsPerDay ?? 20) || 20,
+        startDate: typeof body.startDate === 'string' ? body.startDate.trim() : undefined,
+        seed: body.seed !== undefined && body.seed !== '' ? Number(body.seed) : 20261228,
+        timeSplit: {
+          subuh: Number(rawSplit.subuh ?? 10),
+          pagi: Number(rawSplit.pagi ?? 20),
+          siang: Number(rawSplit.siang ?? 40),
+          malam: Number(rawSplit.malam ?? 30),
+        },
+        dbName: LOGS_DB_NAME,
+      });
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        filename: pack.filename,
+        cliCommand: pack.cliCommand,
+        sql: pack.sql,
+        stats: pack.stats,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal membuat paket SQL seeder.',
+      });
+    }
   });
 
   app.post('/api/auth/google', async (req, res) => {
@@ -4564,10 +4618,12 @@ async function createApp() {
       }
     }
 
+    const nowTs = nowSec();
     const cards = Array.from(timelineCardsStore.values())
       .filter((c) => {
         if (c.status !== 'active') return false;
         if (c.visibility_scope !== scope) return false;
+        if (c.created_at > nowTs) return false;
         if (scope === 'public') return true;
         if (scope === 'friends' && sess) {
           return c.user_id === sess.user.id || userFriendsStore.has(`${sess.user.id}:${c.user_id}`);

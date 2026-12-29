@@ -770,6 +770,7 @@ export function injectSeoIntoHtml(
         crawlerSections: [],
       };
     } else {
+      const displayName = p.displayName || `@${p.username}`;
       const safeBio = p.bio
         ? isEn
           ? `${p.bio.slice(0, 115)} — Public calendar logs of @${p.username} on logs.my.id.`
@@ -777,11 +778,25 @@ export function injectSeoIntoHtml(
         : isEn
           ? `Public calendar & activity page for @${p.username} (${p.displayName || p.username}) on logs.my.id.`
           : `Halaman kalender & aktivitas publik @${p.username} (${p.displayName || p.username}) di logs.my.id.`;
+      const profileSchema: Record<string, unknown> = {
+        '@context': 'https://schema.org',
+        '@type': 'ProfilePage',
+        name: `${displayName} (@${p.username}) — logs.my.id`,
+        url: `${SITE_ORIGIN}/@${p.username}`,
+        inLanguage: isEn ? 'en-US' : 'id-ID',
+        mainEntity: {
+          '@type': 'Person',
+          name: displayName,
+          alternateName: `@${p.username}`,
+          ...(p.bio ? { description: p.bio } : {}),
+        },
+      };
       meta = {
         ...meta,
-        title: `${p.displayName || '@' + p.username} (@${p.username}) — logs.my.id`,
+        title: `${displayName} (@${p.username}) — logs.my.id`,
         description: safeBio,
-        crawlerHeading: `${p.displayName || '@' + p.username} (@${p.username})`,
+        jsonLd: [profileSchema, buildBreadcrumbSchema(meta.breadcrumbs)],
+        crawlerHeading: `${displayName} (@${p.username})`,
         crawlerLead:
           p.bio ||
           (isEn
@@ -792,6 +807,9 @@ export function injectSeoIntoHtml(
   }
 
   const canonicalUrl = `${SITE_ORIGIN}${meta.canonicalPath === '/' ? '/' : meta.canonicalPath}`;
+  const imageAlt = isEn
+    ? 'logs.my.id — Calm 31-day calendar daily journal'
+    : 'logs.my.id — Jurnal harian dan kalender 31 hari yang tenang';
   const headTags = [
     `<title>${escapeHtmlText(meta.title)}</title>`,
     `<meta name="description" content="${escapeHtmlAttr(meta.description)}" />`,
@@ -800,23 +818,26 @@ export function injectSeoIntoHtml(
     `<meta property="og:type" content="${escapeHtmlAttr(meta.ogType)}" />`,
     `<meta property="og:site_name" content="${SITE_NAME}" />`,
     `<meta property="og:locale" content="${isEn ? 'en_US' : 'id_ID'}" />`,
+    `<meta property="og:locale:alternate" content="${isEn ? 'id_ID' : 'en_US'}" />`,
     `<meta property="og:url" content="${escapeHtmlAttr(canonicalUrl)}" />`,
     `<meta property="og:title" content="${escapeHtmlAttr(meta.title)}" />`,
     `<meta property="og:description" content="${escapeHtmlAttr(meta.description)}" />`,
     `<meta property="og:image" content="${escapeHtmlAttr(meta.ogImage)}" />`,
+    `<meta property="og:image:alt" content="${escapeHtmlAttr(imageAlt)}" />`,
     `<meta property="og:image:width" content="1200" />`,
     `<meta property="og:image:height" content="630" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtmlAttr(meta.title)}" />`,
     `<meta name="twitter:description" content="${escapeHtmlAttr(meta.description)}" />`,
     `<meta name="twitter:image" content="${escapeHtmlAttr(meta.ogImage)}" />`,
+    `<meta name="twitter:image:alt" content="${escapeHtmlAttr(imageAlt)}" />`,
     ...meta.jsonLd.map(
       (schema, idx) =>
         `<script type="application/ld+json" data-seo-jsonld="${idx}">${safeJsonLdSerialize(schema)}</script>`,
     ),
   ].join('\n    ');
 
-  let out = htmlTemplate;
+  let out = htmlTemplate.replace(/<html\s+lang="[^"]*"/i, `<html lang="${lang}"`);
   // Remove existing dynamic meta blocks so there are never duplicate title/og/canonical/jsonld tags
   out = out.replace(/<title>[\s\S]*?<\/title>/i, '');
   out = out.replace(/<meta\s+name="description"[\s\S]*?\/>/gi, '');

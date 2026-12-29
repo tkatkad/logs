@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, Copy, Download } from 'lucide-react';
 import type { UiLang } from '../types';
 import { KeyReadinessPanel } from './KeyReadinessPanel';
+import { SeedPackConfigurator } from './SeedPackConfigurator';
 
 interface DeployBundle {
   databaseName: string;
@@ -178,8 +179,8 @@ export function SetupDeployPage({ lang, onBack }: SetupDeployPageProps) {
             </p>
             <p className="mt-1 text-emerald-900">
               {lang === 'en'
-                ? 'Always synced directly from schema.sql, wrangler.toml, and server/logsWorker.ts — including automatic D1 bootstrap on first visit to logs.my.id, [assets] routing, and POST /api/track-reader (interaction-gated human reader counter).'
-                : 'Selalu tersinkron langsung dari schema.sql, wrangler.toml, dan server/logsWorker.ts — mencakup auto-bootstrap D1 saat halaman logs.my.id pertama kali dibuka, routing [assets], serta POST /api/track-reader (penghitung pembaca manusia berbasis interaksi).'}
+                ? 'Always synced directly from schema.sql, wrangler.toml, and server/logsWorker.ts — including automatic D1 bootstrap on first visit to logs.my.id, [assets] routing, POST /api/track-reader (interaction-gated human reader counter), and scheduled /gariswaktu filtering (created_at <= now).'
+                : 'Selalu tersinkron langsung dari schema.sql, wrangler.toml, dan server/logsWorker.ts — mencakup auto-bootstrap D1 saat halaman logs.my.id pertama kali dibuka, routing [assets], POST /api/track-reader (penghitung pembaca manusia berbasis interaksi), serta filter jadwal tayang /gariswaktu (created_at <= sekarang).'}
             </p>
             {bundle.schemaTables && bundle.schemaTables.length > 0 ? (
               <p className="mt-1.5 font-mono text-[11px] text-emerald-800/90 break-words">
@@ -272,6 +273,9 @@ export function SetupDeployPage({ lang, onBack }: SetupDeployPageProps) {
             : 'Unduhan berkas deploy disajikan melalui server pengembangan lokal (/api/deploy-bundle). Dari repositori, jalankan npm run db:bootstrap untuk sinkronisasi skema D1 v6 dan hasilkan worker.js terbaru dari server/logsWorker.ts.'}
         </div>
       ) : null}
+
+      {/* Optional Seeder & Planned Posts Configurator */}
+      <SeedPackConfigurator lang={lang} databaseName={bundle?.databaseName || 'logsmyid-db'} />
     </main>
   );
 }

@@ -19,6 +19,7 @@ import { CalendarGrid } from './CalendarGrid';
 import { DayDetailPanel } from './DayDetailPanel';
 import { SummaryStrip } from './SummaryStrip';
 import { usePublicReaderBeacon } from '../utils/readerTracker';
+import { buildBreadcrumbSchema, SITE_ORIGIN } from '../seo/routeSeo';
 
 interface PublicProfileViewProps {
   username: string;
@@ -97,6 +98,113 @@ export function PublicProfileView({
       : [];
   usePublicReaderBeacon(visibleEntryIds, canReadTimeline && !loading && !notFound);
 
+  // Sync dynamic ProfilePage metadata & robots rules once profile state resolves
+  useEffect(() => {
+    if (loading) return;
+    const upsertMeta = (attr: 'name' | 'property', key: string, content: string) => {
+      let el = document.head.querySelector(`meta[${attr}="${key}"]`) as HTMLMetaElement | null;
+      if (!el) {
+        el = document.createElement('meta');
+        el.setAttribute(attr, key);
+        document.head.appendChild(el);
+      }
+      el.content = content;
+    };
+
+    const isEn = lang === 'en';
+    const cleanHandle = username.toLowerCase();
+
+    if (notFound || !data) {
+      const title = isEn
+        ? `@${cleanHandle} — Profile Not Found | logs.my.id`
+        : `@${cleanHandle} — Profil Tidak Ditemukan | logs.my.id`;
+      const desc = isEn
+        ? `No public diary found at logs.my.id/@${cleanHandle}.`
+        : `Tidak ada catatan harian publik di logs.my.id/@${cleanHandle}.`;
+      document.title = title;
+      upsertMeta('name', 'description', desc);
+      upsertMeta('name', 'robots', 'noindex, nofollow');
+      upsertMeta('property', 'og:title', title);
+      upsertMeta('property', 'og:description', desc);
+      upsertMeta('name', 'twitter:title', title);
+      upsertMeta('name', 'twitter:description', desc);
+      return;
+    }
+
+    const { profile, access } = data;
+    const profilePath = `/@${profile.username}`;
+    const canonicalUrl = `${SITE_ORIGIN}${profilePath}`;
+
+    if (access === 'private') {
+      const title = isEn
+        ? `@${profile.username} — Private Profile | logs.my.id`
+        : `@${profile.username} — Profil Privat | logs.my.id`;
+      const desc = isEn
+        ? 'This calendar and journal page is set to private by its owner.'
+        : 'Halaman kalender dan catatan akun ini diatur privat oleh pemiliknya.';
+      document.title = title;
+      upsertMeta('name', 'description', desc);
+      upsertMeta('name', 'robots', 'noindex, nofollow');
+      upsertMeta('property', 'og:title', title);
+      upsertMeta('property', 'og:description', desc);
+      upsertMeta('name', 'twitter:title', title);
+      upsertMeta('name', 'twitter:description', desc);
+      document.head
+        .querySelectorAll('script[type="application/ld+json"]')
+        .forEach((node) => node.remove());
+      return;
+    }
+
+    const displayName = profile.display_name || `@${profile.username}`;
+    const title = `${displayName} (@${profile.username}) — logs.my.id`;
+    const desc = profile.bio
+      ? isEn
+        ? `${profile.bio.slice(0, 115)} — Public calendar logs of @${profile.username} on logs.my.id.`
+        : `${profile.bio.slice(0, 115)} — Catatan kalender publik @${profile.username} di logs.my.id.`
+      : isEn
+        ? `Public calendar & activity page for ${displayName} (@${profile.username}) on logs.my.id.`
+        : `Halaman kalender & aktivitas publik milik ${displayName} (@${profile.username}) di logs.my.id.`;
+
+    document.title = title;
+    upsertMeta('name', 'description', desc);
+    upsertMeta('name', 'robots', 'index, follow');
+    upsertMeta('property', 'og:title', title);
+    upsertMeta('property', 'og:description', desc);
+    upsertMeta('property', 'og:url', canonicalUrl);
+    upsertMeta('name', 'twitter:title', title);
+    upsertMeta('name', 'twitter:description', desc);
+
+    const profileSchema: Record<string, unknown> = {
+      '@context': 'https://schema.org',
+      '@type': 'ProfilePage',
+      name: title,
+      url: canonicalUrl,
+      inLanguage: isEn ? 'en-US' : 'id-ID',
+      mainEntity: {
+        '@type': 'Person',
+        name: displayName,
+        alternateName: `@${profile.username}`,
+        ...(profile.bio ? { description: profile.bio } : {}),
+        ...(isSafeHttpsAvatarUrl(profile.avatar_url) ? { image: profile.avatar_url } : {}),
+      },
+    };
+    const breadcrumbSchema = buildBreadcrumbSchema([
+      { name: isEn ? 'Home' : 'Beranda', path: '/' },
+      { name: `@${profile.username}`, path: profilePath },
+    ]);
+
+    document.head
+      .querySelectorAll('script[type="application/ld+json"]')
+      .forEach((node) => node.remove());
+    [profileSchema, breadcrumbSchema].forEach((schema, idx) => {
+      const script = document.createElement('script');
+      script.type = 'application/ld+json';
+      script.setAttribute('data-seo-jsonld', String(idx));
+      script.textContent = JSON.stringify(schema);
+      document.head.appendChild(script);
+    });
+  }, [data, lang, loading, notFound, username]);
+
   const handlePrevMonth = () => {
     const nextMonth = monthIdx - 1;
     const ny = nextMonth < 0 ? year - 1 : year;
@@ -170,6 +278,7 @@ export function PublicProfileView({
     <main className="max-w-[1280px] mx-auto px-4 sm:px-5 py-6 pb-16">
       <button
         type="button"
+        data-nosnippet=""
         onClick={onBack}
         className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900 mb-4 cursor-pointer"
       >
@@ -211,7 +320,10 @@ export function PublicProfileView({
       </header>
 
       {access === 'private' ? (
-        <div className="bg-white border border-slate-200 rounded-[14px] p-10 text-center max-w-lg">
+        <div
+          data-nosnippet=""
+          className="bg-white border border-slate-200 rounded-[14px] p-10 text-center max-w-lg"
+        >
           <div className="mx-auto mb-3 h-11 w-11 rounded-full bg-slate-100 flex items-center justify-center text-slate-500">
             <Lock className="h-5 w-5" />
           </div>

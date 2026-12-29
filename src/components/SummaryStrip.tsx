@@ -61,6 +61,7 @@ export function SummaryStrip({
 
   return (
     <section
+      data-nosnippet=""
       className="grid grid-cols-2 lg:grid-cols-4 bg-white border border-slate-200 rounded-[14px] overflow-hidden mb-5"
       aria-label={lang === 'en' ? 'Monthly summary' : 'Ringkasan bulan ini'}
     >
