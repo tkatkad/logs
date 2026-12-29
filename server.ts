@@ -165,6 +165,7 @@ interface EntryRow {
   amount: number;
   note: string;
   is_public: boolean;
+  reader_count: number;
   created_at: number;
   updated_at: number;
 }
@@ -435,6 +436,7 @@ let nextAuditId = 1;
 let nextAdminAuditId = 1;
 const usersStore = new Map<number, UserRow>();
 const entriesStore = new Map<number, EntryRow>();
+const entryReaderHitsStore = new Set<string>(); // `${netHash}:${entryId}:${YYYY-MM-DD}`
 const sessionsStore = new Map<string, SessionRow>();
 const rateLimitsStore = new Map<string, { hits: number; reset_at: number }>();
 const tenantsStore = new Map<number, TenantRow>();
@@ -847,6 +849,7 @@ function seedDemoUserEntries(userId: number, ts: number): void {
       amount: s.amount,
       note: s.note,
       is_public: s.is_public,
+      reader_count: 0,
       created_at: ts,
       updated_at: ts,
     };
@@ -996,6 +999,7 @@ function seedEarlyAdopters(): void {
           amount: e.amount,
           note: e.note,
           is_public: e.is_public,
+          reader_count: 0,
           created_at: createdAt,
           updated_at: createdAt,
         };
@@ -1453,6 +1457,7 @@ async function createApp() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '100kb' }));
+  app.use(express.text({ type: 'text/plain', limit: '8kb' }));
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1984,6 +1989,7 @@ async function createApp() {
       amount,
       note,
       is_public: isPublic,
+      reader_count: 0,
       created_at: ts,
       updated_at: ts,
     };
@@ -2218,6 +2224,107 @@ async function createApp() {
       calendar_days: Array.from(byDay.values()),
       entries: sanitizedEntries,
     });
+  });
+
+  const BOT_UA_RE =
+    /(?:bot|crawl|spider|headless|playwright|puppeteer|selenium|phantomjs|axios|curl|wget|python-requests|go-http-client|java\/|httpclient|node-fetch|undici|lighthouse|pagespeed|slurp|mediapartners|facebookexternalhit|twitterbot|whatsapp|telegrambot|discordbot|scraper|bingpreview|applebot|googlebot|yandex|duckduckbot|baiduspider|semrush|ahrefs|mj12bot)/i;
+
+  app.post('/api/track-reader', (req, res) => {
+    const origin = req.get('Origin');
+    if (origin) {
+      try {
+        const expectedHost = String(req.get('X-Forwarded-Host') || req.get('Host') || '').split(',')[0].trim();
+        if (expectedHost && new URL(origin).host !== expectedHost) {
+          res.status(403).json({ ok: false, error: 'Permintaan lintas origin ditolak.' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ ok: false, error: 'Permintaan lintas origin ditolak.' });
+        return;
+      }
+    }
+    const fetchSite = String(req.get('Sec-Fetch-Site') || '').toLowerCase();
+    if (fetchSite === 'cross-site') {
+      res.json({ ok: true, ignored: 'cross-site' });
+      return;
+    }
+
+    const ua = String(req.get('User-Agent') || '').trim();
+    if (!ua || BOT_UA_RE.test(ua)) {
+      res.json({ ok: true, ignored: 'bot' });
+      return;
+    }
+
+    let payload: Record<string, unknown> = {};
+    if (typeof req.body === 'string') {
+      if (req.body.length > 8192) {
+        res.json({ ok: true, ignored: 'payload' });
+        return;
+      }
+      try {
+        const parsed = JSON.parse(req.body);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          payload = parsed as Record<string, unknown>;
+        }
+      } catch {
+        res.json({ ok: true, ignored: 'invalid-json' });
+        return;
+      }
+    } else if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+      payload = req.body as Record<string, unknown>;
+    }
+
+    const rawIds = Array.isArray(payload.entry_ids)
+      ? payload.entry_ids
+      : payload.entry_id !== undefined
+        ? [payload.entry_id]
+        : [];
+    const entryIds = Array.from(
+      new Set(rawIds.map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0)),
+    ).slice(0, 25);
+
+    if (entryIds.length === 0) {
+      res.json({ ok: true, counted: [], counts: {} });
+      return;
+    }
+
+    const netHash = hashNetwork(req) || sha256Hex(`ua:${ua.slice(0, 120)}`).slice(0, 16);
+    if (!checkRateLimit(`reader_rl:${netHash}`, 60, 60)) {
+      res.json({ ok: true, ignored: 'rate-limit' });
+      return;
+    }
+
+    const viewerSess = getSessionUser(req);
+    const viewerId = viewerSess ? viewerSess.user.id : 0;
+    const utcDate = new Date().toISOString().slice(0, 10);
+    const counted: number[] = [];
+    const counts: Record<string, number> = {};
+
+    for (const entryId of entryIds) {
+      const entry = entriesStore.get(entryId);
+      if (!entry || !entry.is_public) continue;
+      const owner = usersStore.get(entry.user_id);
+      if (!owner || owner.suspended_at !== null || !owner.timeline_public) continue;
+      if (owner.hidden_categories_public.includes(entry.category)) continue;
+
+      const currentCount = Math.max(0, entry.reader_count || 0);
+      if (viewerId > 0 && owner.id === viewerId) {
+        counts[String(entryId)] = currentCount;
+        continue;
+      }
+
+      const dedupKey = sha256Hex(`${netHash}:${entryId}:${utcDate}`);
+      if (!entryReaderHitsStore.has(dedupKey)) {
+        entryReaderHitsStore.add(dedupKey);
+        entry.reader_count = currentCount + 1;
+        counted.push(entryId);
+        counts[String(entryId)] = entry.reader_count;
+      } else {
+        counts[String(entryId)] = currentCount;
+      }
+    }
+
+    res.json({ ok: true, counted, counts });
   });
 
   // =========================================================================

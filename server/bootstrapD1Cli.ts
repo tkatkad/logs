@@ -8,6 +8,7 @@ const EXPECTED_TABLES = [
   'admin_audit_logs',
   'admin_sessions',
   'entries',
+  'entry_reader_hits',
   'gariswaktu_cards',
   'gariswaktu_reports',
   'moderation_audit_logs',
@@ -39,9 +40,10 @@ const IDEMPOTENT_MIGRATIONS: string[] = [
   'ALTER TABLE users ADD COLUMN suspended_at INTEGER DEFAULT NULL',
   "ALTER TABLE users ADD COLUMN suspended_reason TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE users ADD COLUMN suspended_by TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE entries ADD COLUMN reader_count INTEGER NOT NULL DEFAULT 0',
   "ALTER TABLE tenants ADD COLUMN group_type TEXT NOT NULL DEFAULT 'tim'",
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone_unique ON users(phone) WHERE phone != ''",
-  "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '5')",
+  "INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '6')",
   "INSERT OR IGNORE INTO settings (key, value) VALUES ('site_domain', 'logs.my.id')",
 ];
 
@@ -495,7 +497,7 @@ async function runBootstrapViaApi(
       }
     }
     console.log(
-      `[d1-bootstrap] Sinkronisasi kolom v5 selesai (${addedCols} diterapkan, ${skippedCols} sudah ada).`,
+      `[d1-bootstrap] Sinkronisasi kolom v6 selesai (${addedCols} diterapkan, ${skippedCols} sudah ada).`,
     );
   }
 
@@ -589,7 +591,7 @@ function runBootstrapViaWrangler(
         }
       }
       console.log(
-        `[d1-bootstrap] Sinkronisasi kolom v5 selesai (${addedCols} diterapkan, ${skippedCols} sudah ada).`,
+        `[d1-bootstrap] Sinkronisasi kolom v6 selesai (${addedCols} diterapkan, ${skippedCols} sudah ada).`,
       );
     }
 
@@ -686,7 +688,7 @@ async function main(): Promise<void> {
     console.log(`  Schema File   : ${path.relative(rootDir, opts.schemaFile) || opts.schemaFile}`);
     console.log(`  Statements    : ${statements.length} statement SQL utama`);
     console.log(
-      `  Migrations v5 : ${opts.skipMigrations ? 'dilewati' : `${IDEMPOTENT_MIGRATIONS.length} langkah idempoten`}`,
+      `  Migrations v6 : ${opts.skipMigrations ? 'dilewati' : `${IDEMPOTENT_MIGRATIONS.length} langkah idempoten`}`,
     );
     console.log(`  Tabel Wajib   : ${EXPECTED_TABLES.length} tabel (${EXPECTED_TABLES.join(', ')})`);
     return;

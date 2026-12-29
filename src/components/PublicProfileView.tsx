@@ -18,6 +18,7 @@ import {
 import { CalendarGrid } from './CalendarGrid';
 import { DayDetailPanel } from './DayDetailPanel';
 import { SummaryStrip } from './SummaryStrip';
+import { usePublicReaderBeacon } from '../utils/readerTracker';
 
 interface PublicProfileViewProps {
   username: string;
@@ -79,6 +80,22 @@ export function PublicProfileView({
       active = false;
     };
   }, [username, year, monthIdx]);
+
+  const canReadTimeline = Boolean(
+    data && (data.access === 'full' || data.access === 'timeline_only'),
+  );
+  const visibleEntryIds =
+    canReadTimeline && data?.entries
+      ? data.entries
+          .filter(
+            (e) =>
+              e.entry_date === selectedDate &&
+              e.is_public &&
+              (filterCat === 'all' || e.category === filterCat),
+          )
+          .map((e) => e.id)
+      : [];
+  usePublicReaderBeacon(visibleEntryIds, canReadTimeline && !loading && !notFound);
 
   const handlePrevMonth = () => {
     const nextMonth = monthIdx - 1;

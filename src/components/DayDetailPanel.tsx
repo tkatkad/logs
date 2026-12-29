@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Lock, Pencil, Share2, Trash2 } from 'lucide-react';
+import { Eye, Lock, Pencil, Share2, Trash2 } from 'lucide-react';
 import type {
   CustomCategory,
   DiaryCategory,
@@ -423,9 +423,40 @@ export function DayDetailPanel({
                       </p>
 
                       <div className="mt-2 flex items-center justify-between gap-2 flex-wrap text-[11.5px] text-slate-500">
-                        <span className="tabular-nums">
-                          {formatShortDate(it.entry_date, lang)}, {it.entry_time}
-                        </span>
+                        <div className="inline-flex items-center gap-2.5 flex-wrap">
+                          <span className="tabular-nums">
+                            {formatShortDate(it.entry_date, lang)}, {it.entry_time}
+                          </span>
+                          {it.is_public ? (
+                            <span
+                              className="inline-flex items-center gap-1 text-[11px] tabular-nums text-slate-400"
+                              title={
+                                lang === 'en'
+                                  ? `${Math.max(0, it.reader_count ?? 0)} real human ${(it.reader_count ?? 0) === 1 ? 'reader' : 'readers'}`
+                                  : `${Math.max(0, it.reader_count ?? 0)} pembaca manusia`
+                              }
+                              aria-label={
+                                lang === 'en'
+                                  ? `${Math.max(0, it.reader_count ?? 0)} readers`
+                                  : `${Math.max(0, it.reader_count ?? 0)} pembaca`
+                              }
+                            >
+                              <Eye className="h-3 w-3" aria-hidden="true" />
+                              <span>
+                                {Math.max(0, it.reader_count ?? 0).toLocaleString(
+                                  lang === 'en' ? 'en-US' : 'id-ID',
+                                )}
+                              </span>
+                              <span>
+                                {lang === 'en'
+                                  ? (it.reader_count ?? 0) === 1
+                                    ? 'read'
+                                    : 'reads'
+                                  : 'dibaca'}
+                              </span>
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="inline-flex items-center gap-1">
                           <button
                             type="button"

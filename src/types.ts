@@ -65,6 +65,7 @@ export interface DiaryEntry {
   amount: number;
   note: string;
   is_public: boolean;
+  reader_count?: number;
   created_at?: number;
   updated_at?: number;
   isSeed?: boolean;

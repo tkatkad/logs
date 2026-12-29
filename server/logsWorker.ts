@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS entries (
     amount REAL NOT NULL DEFAULT 0,
     note TEXT NOT NULL,
     is_public INTEGER NOT NULL DEFAULT 0,
+    reader_count INTEGER NOT NULL DEFAULT 0,
     network_hash BLOB DEFAULT NULL,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
@@ -132,7 +133,7 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO settings (key, value) VALUES ('schema_version', '5');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('schema_version', '6');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('site_domain', 'logs.my.id');
 
 -- BAGIAN A — FONDASI GRUP (TIM / GRUP / KANTOR / KOMUNITAS / PERUSAHAAN)
@@ -319,6 +320,17 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC, id DESC);
+
+CREATE TABLE IF NOT EXISTS entry_reader_hits (
+    dedup_key TEXT PRIMARY KEY,
+    entry_id INTEGER NOT NULL,
+    viewed_date TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_reader_hits_entry ON entry_reader_hits(entry_id);
+CREATE INDEX IF NOT EXISTS idx_entry_reader_hits_date ON entry_reader_hits(viewed_date);
 `;
 
 export function getLogsWorkerSource(): string {
@@ -580,7 +592,7 @@ async function ensureSchema(env) {
       const vRow = await env.DB.prepare(
         "SELECT value FROM settings WHERE key = 'schema_version' LIMIT 1"
       ).first();
-      if (vRow && String(vRow.value || "") === "5") {
+      if (vRow && String(vRow.value || "") === "6") {
         schemaBootstrapped = true;
         return;
       }
@@ -625,6 +637,7 @@ async function ensureSchema(env) {
       amount REAL NOT NULL DEFAULT 0,
       note TEXT NOT NULL,
       is_public INTEGER NOT NULL DEFAULT 0,
+      reader_count INTEGER NOT NULL DEFAULT 0,
       network_hash BLOB DEFAULT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL,
@@ -809,6 +822,15 @@ async function ensureSchema(env) {
       created_at INTEGER NOT NULL
     )\`),
     env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC, id DESC)"),
+    env.DB.prepare(\`CREATE TABLE IF NOT EXISTS entry_reader_hits (
+      dedup_key TEXT PRIMARY KEY,
+      entry_id INTEGER NOT NULL,
+      viewed_date TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+    )\`),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_entry_reader_hits_entry ON entry_reader_hits(entry_id)"),
+    env.DB.prepare("CREATE INDEX IF NOT EXISTS idx_entry_reader_hits_date ON entry_reader_hits(viewed_date)"),
   ]);
   // Idempotent column migrations for existing logsmyid-db tables
   const alters = [
@@ -828,6 +850,7 @@ async function ensureSchema(env) {
     "ALTER TABLE users ADD COLUMN suspended_at INTEGER DEFAULT NULL",
     "ALTER TABLE users ADD COLUMN suspended_reason TEXT NOT NULL DEFAULT ''",
     "ALTER TABLE users ADD COLUMN suspended_by TEXT NOT NULL DEFAULT ''",
+    "ALTER TABLE entries ADD COLUMN reader_count INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE tenants ADD COLUMN group_type TEXT NOT NULL DEFAULT 'tim'",
   ];
   for (const sql of alters) {
@@ -843,7 +866,7 @@ async function ensureSchema(env) {
     // Index already exists
   }
   await env.DB.batch([
-    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '5')"),
+    env.DB.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('schema_version', '6')"),
     env.DB.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('site_domain', 'logs.my.id')"),
   ]);
   schemaBootstrapped = true;
@@ -1764,6 +1787,7 @@ function mapEntryRow(row, hideAmount = false) {
     amount: hideAmount ? 0 : sanitizeAmount(row.amount),
     note: String(row.note || ""),
     is_public: Boolean(Number(row.is_public)),
+    reader_count: Math.max(0, Number(row.reader_count) || 0),
     created_at: Number(row.created_at),
     updated_at: Number(row.updated_at),
   };
@@ -2324,6 +2348,114 @@ export default {
         calendar_days: Array.from(byDay.values()),
         entries: mappedEntries,
       });
+    }
+
+    // 6b. Real Human Reader Tracking Beacon (interaction-gated client JS)
+    if (path === "/api/track-reader" && method === "POST") {
+      const origin = request.headers.get("Origin");
+      if (origin) {
+        try {
+          if (new URL(origin).host !== url.host) {
+            return json({ ok: false, error: "Forbidden origin." }, 403);
+          }
+        } catch (_e) {
+          return json({ ok: false, error: "Forbidden origin." }, 403);
+        }
+      }
+      const fetchSite = String(request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
+      if (fetchSite === "cross-site") {
+        return json({ ok: true, ignored: "cross-site" });
+      }
+
+      const ua = String(request.headers.get("User-Agent") || "").trim();
+      const BOT_UA_RE = /(?:bot|crawl|spider|headless|playwright|puppeteer|selenium|phantomjs|axios|curl|wget|python-requests|go-http-client|java\\/|httpclient|node-fetch|undici|lighthouse|pagespeed|slurp|mediapartners|facebookexternalhit|twitterbot|whatsapp|telegrambot|discordbot|scraper|bingpreview|applebot|googlebot|yandex|duckduckbot|baiduspider|semrush|ahrefs|mj12bot)/i;
+      if (!ua || BOT_UA_RE.test(ua)) {
+        return json({ ok: true, ignored: "bot" });
+      }
+
+      const rawBody = await request.text();
+      if (!rawBody || rawBody.length > 8192) {
+        return json({ ok: true, ignored: "payload" });
+      }
+      let payload = {};
+      try {
+        payload = JSON.parse(rawBody);
+      } catch (_e) {
+        return json({ ok: true, ignored: "invalid-json" });
+      }
+
+      const rawIds = Array.isArray(payload.entry_ids)
+        ? payload.entry_ids
+        : payload.entry_id !== undefined
+          ? [payload.entry_id]
+          : [];
+      const entryIds = Array.from(
+        new Set(
+          rawIds
+            .map((x) => Number(x))
+            .filter((n) => Number.isInteger(n) && n > 0)
+        )
+      ).slice(0, 25);
+
+      if (entryIds.length === 0) {
+        return json({ ok: true, counted: [], counts: {} });
+      }
+
+      const netBytes = await computeNetworkHashBytes(env, ip);
+      const netHex = netBytes
+        ? Array.from(netBytes, (b) => b.toString(16).padStart(2, "0")).join("")
+        : await sha256Hex("ua:" + ua.slice(0, 120)).then((h) => h.slice(0, 16));
+
+      if (!(await checkRateLimit(env, "reader_rl:" + netHex, 60, 60))) {
+        return json({ ok: true, ignored: "rate-limit" });
+      }
+
+      const viewerSess = await getSessionUser(request, env);
+      const viewerId = viewerSess ? viewerSess.user.id : 0;
+      const utcDate = new Date().toISOString().slice(0, 10);
+      const ts = nowSec();
+      const counted = [];
+      const counts = {};
+
+      for (const entryId of entryIds) {
+        const row = await env.DB.prepare(
+          "SELECT e.id, e.user_id, e.category, e.is_public, e.reader_count, u.timeline_public, u.hidden_categories_public, u.suspended_at FROM entries e INNER JOIN users u ON u.id = e.user_id WHERE e.id = ? LIMIT 1"
+        ).bind(entryId).first();
+        if (!row) continue;
+        if (row.suspended_at !== null) continue;
+        if (Number(row.is_public) !== 1 || Number(row.timeline_public) !== 1) continue;
+        let hiddenCats = ["menstrual"];
+        try {
+          const parsed = JSON.parse(String(row.hidden_categories_public || "[]"));
+          if (Array.isArray(parsed)) hiddenCats = parsed.map((c) => String(c));
+        } catch (_e) {
+          hiddenCats = ["menstrual"];
+        }
+        if (hiddenCats.includes(String(row.category))) continue;
+
+        const currentCount = Math.max(0, Number(row.reader_count) || 0);
+        if (viewerId > 0 && Number(row.user_id) === viewerId) {
+          counts[String(entryId)] = currentCount;
+          continue;
+        }
+
+        const dedupKey = await sha256Hex(netHex + ":" + entryId + ":" + utcDate);
+        const ins = await env.DB.prepare(
+          "INSERT OR IGNORE INTO entry_reader_hits (dedup_key, entry_id, viewed_date, created_at) VALUES (?, ?, ?, ?)"
+        ).bind(dedupKey, entryId, utcDate, ts).run();
+
+        if (ins && ins.meta && Number(ins.meta.changes) > 0) {
+          await env.DB.prepare(
+            "UPDATE entries SET reader_count = reader_count + 1 WHERE id = ? AND is_public = 1"
+          ).bind(entryId).run();
+          counted.push(entryId);
+          counts[String(entryId)] = currentCount + 1;
+        } else {
+          counts[String(entryId)] = currentCount;
+        }
+      }
+
+      return json({ ok: true, counted, counts });
     }
 
     // =========================================================================

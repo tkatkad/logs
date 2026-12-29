@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS entries (
     amount REAL NOT NULL DEFAULT 0,                 -- numeric amount in user's currency_code (non-negative)
     note TEXT NOT NULL,                             -- entry text (max 500 chars)
     is_public INTEGER NOT NULL DEFAULT 0,           -- 0=private by default, 1=opt-in public when profile allows
+    reader_count INTEGER NOT NULL DEFAULT 0,        -- unique real-human reads via interaction beacon
     network_hash BLOB DEFAULT NULL,                 -- 8-byte HMAC-SHA256(NETWORK_SALT, IP prefix) for anti-spam only
     created_at INTEGER NOT NULL,                    -- unix epoch seconds
     updated_at INTEGER NOT NULL,                    -- unix epoch seconds
@@ -89,7 +90,7 @@ CREATE TABLE IF NOT EXISTS settings (
     value TEXT NOT NULL
 );
 
-INSERT OR IGNORE INTO settings (key, value) VALUES ('schema_version', '5');
+INSERT OR IGNORE INTO settings (key, value) VALUES ('schema_version', '6');
 INSERT OR IGNORE INTO settings (key, value) VALUES ('site_domain', 'logs.my.id');
 
 -- ============================================================================
@@ -296,5 +297,18 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_audit_created ON admin_audit_logs(created_at DESC, id DESC);
+
+-- 17. Real human reader deduplication hits (salted hash of IP prefix + entry + UTC date, no raw IP)
+CREATE TABLE IF NOT EXISTS entry_reader_hits (
+    dedup_key TEXT PRIMARY KEY,
+    entry_id INTEGER NOT NULL,
+    viewed_date TEXT NOT NULL,                      -- YYYY-MM-DD (UTC)
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY (entry_id) REFERENCES entries(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_entry_reader_hits_entry ON entry_reader_hits(entry_id);
+CREATE INDEX IF NOT EXISTS idx_entry_reader_hits_date ON entry_reader_hits(viewed_date);
+
 
 
