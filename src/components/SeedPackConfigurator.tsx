@@ -1,5 +1,13 @@
-import { useMemo, useState } from 'react';
-import { Check, Copy, Database, Download, Loader2, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Database,
+  Download,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Zap,
+} from 'lucide-react';
 import type { UiLang } from '../types';
 
 interface TimeSplit {
@@ -9,38 +17,32 @@ interface TimeSplit {
   malam: number;
 }
 
-interface GeneratedPackStats {
-  includeBase: boolean;
-  baseUsers: number;
-  extraUsers: number;
-  totalUsersGenerated: number;
-  userPoolForPlanned: number;
+interface LiveSeedCounts {
+  target: 'd1_live' | 'preview_memory';
+  users: number;
+  public_users: number;
   entries: number;
-  friendships: number;
-  groups: number;
-  baseTimelineCards: number;
-  baseComments: number;
-  includePlannedPosts: boolean;
-  plannedMode: 'per_100_users' | 'total';
-  postsPer100Users: number;
-  plannedPosts: number;
-  days: number;
-  plannedStartDate: string;
-  plannedEndDate: string;
-  bucketPercents: TimeSplit;
-  bucketCounts: TimeSplit;
-  uniqueAuthorsUsed: number;
-  dailyAuthorsMin: number;
-  dailyAuthorsMax: number;
-  statementCount: number;
-  sizeBytes: number;
+  tenants: number;
+  total_cards: number;
+  live_public_cards: number;
+  scheduled_future_cards: number;
+  comments: number;
 }
 
-interface GeneratedPackResponse {
-  filename: string;
-  cliCommand: string;
-  sql: string;
-  stats: GeneratedPackStats;
+interface ApplyResultResponse {
+  ok: boolean;
+  target: 'd1_live' | 'preview_memory';
+  applied: {
+    usersAttempted: number;
+    entriesAttempted: number;
+    groupsAttempted: number;
+    plannedAttempted: number;
+    bucketCounts: TimeSplit;
+    bucketPercents: TimeSplit;
+    startDate: string;
+    endDate: string;
+  };
+  counts: LiveSeedCounts;
 }
 
 interface SeedPackConfiguratorProps {
@@ -80,13 +82,69 @@ export function SeedPackConfigurator({
     malam: 30,
   });
 
-  const [loading, setLoading] = useState(false);
+  const [adminSecret, setAdminSecret] = useState('');
+  const [requiresAuth, setRequiresAuth] = useState(false);
+  const [statusLoading, setStatusLoading] = useState(true);
+  const [liveCounts, setLiveCounts] = useState<LiveSeedCounts | null>(null);
+  const [statusError, setStatusError] = useState('');
+
+  const [applying, setApplying] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
-  const [pack, setPack] = useState<GeneratedPackResponse | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [applyResult, setApplyResult] = useState<ApplyResultResponse | null>(null);
 
   const effectiveExtraUsers = enableExtraUsers ? Math.max(0, Math.min(500, extraUsersCount)) : 0;
   const splitSum = timeSplit.subuh + timeSplit.pagi + timeSplit.siang + timeSplit.malam;
+
+  const buildAuthHeaders = useCallback(
+    (includeJson = false): Record<string, string> => {
+      const h: Record<string, string> = {};
+      if (includeJson) h['Content-Type'] = 'application/json';
+      if (adminSecret.trim()) h['X-Admin-Secret'] = adminSecret.trim();
+      return h;
+    },
+    [adminSecret],
+  );
+
+  const fetchStatus = useCallback(async () => {
+    setStatusLoading(true);
+    setStatusError('');
+    try {
+      const res = await fetch('/api/seed-status', {
+        cache: 'no-store',
+        headers: buildAuthHeaders(false),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        setRequiresAuth(true);
+        setLiveCounts(null);
+        return;
+      }
+      if (!res.ok) {
+        setStatusError(
+          String(
+            json?.error ||
+              (isEn ? 'Unable to read database status.' : 'Gagal membaca status database.'),
+          ),
+        );
+        return;
+      }
+      setRequiresAuth(false);
+      setLiveCounts(json.counts as LiveSeedCounts);
+    } catch {
+      setStatusError(
+        isEn
+          ? 'Could not reach database status endpoint.'
+          : 'Tidak dapat menghubungi endpoint status database.',
+      );
+    } finally {
+      setStatusLoading(false);
+    }
+  }, [buildAuthHeaders, isEn]);
+
+  useEffect(() => {
+    void fetchStatus();
+  }, [fetchStatus]);
 
   const estimate = useMemo(() => {
     const baseCount = includeBase ? 100 : 0;
@@ -120,69 +178,119 @@ export function SeedPackConfigurator({
 
   const nothingSelected = !includeBase && effectiveExtraUsers === 0 && !includePlannedPosts;
 
-  const copyText = async (key: string, text: string) => {
+  const payload = useMemo(
+    () => ({
+      includeBase,
+      extraUsersCount: effectiveExtraUsers,
+      includePlannedPosts,
+      plannedMode,
+      postsPer100Users,
+      totalPlannedPosts,
+      days,
+      authorsPerDay,
+      startDate,
+      seed,
+      timeSplit,
+    }),
+    [
+      includeBase,
+      effectiveExtraUsers,
+      includePlannedPosts,
+      plannedMode,
+      postsPer100Users,
+      totalPlannedPosts,
+      days,
+      authorsPerDay,
+      startDate,
+      seed,
+      timeSplit,
+    ],
+  );
+
+  const handleApplyDirectly = async () => {
+    if (nothingSelected) return;
+    setApplying(true);
+    setErrorMsg('');
+    setApplyResult(null);
     try {
-      await navigator.clipboard.writeText(text);
-      setCopiedKey(key);
-      setTimeout(() => setCopiedKey((curr) => (curr === key ? null : curr)), 1600);
+      const res = await fetch('/api/seed-apply', {
+        method: 'POST',
+        headers: buildAuthHeaders(true),
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 401 || res.status === 403) {
+        setRequiresAuth(true);
+        setErrorMsg(
+          isEn
+            ? 'Admin verification required. Sign in with an admin Google account or enter ADMIN_SECRET above.'
+            : 'Verifikasi admin diperlukan. Masuk dengan akun Google admin atau masukkan ADMIN_SECRET di atas.',
+        );
+        return;
+      }
+      if (!res.ok) {
+        setErrorMsg(
+          String(
+            data?.error ||
+              (isEn ? 'Failed to bootstrap seed data.' : 'Gagal melakukan bootstrap data seeder.'),
+          ),
+        );
+        return;
+      }
+      const typed = data as ApplyResultResponse;
+      setRequiresAuth(false);
+      setApplyResult(typed);
+      setLiveCounts(typed.counts);
     } catch {
-      // ignore clipboard errors
+      setErrorMsg(
+        isEn
+          ? 'Network error while bootstrapping data into the database.'
+          : 'Terjadi kesalahan jaringan saat melakukan bootstrap ke database.',
+      );
+    } finally {
+      setApplying(false);
     }
   };
 
-  const downloadSql = (filename: string, content: string) => {
-    const blob = new Blob([content], { type: 'application/sql;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handleGenerate = async () => {
+  const handleOptionalSqlDownload = async () => {
     if (nothingSelected) return;
-    setLoading(true);
+    setDownloading(true);
     setErrorMsg('');
     try {
       const res = await fetch('/api/seed-bundle', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          includeBase,
-          extraUsersCount: effectiveExtraUsers,
-          includePlannedPosts,
-          plannedMode,
-          postsPer100Users,
-          totalPlannedPosts,
-          days,
-          authorsPerDay,
-          startDate,
-          seed,
-          timeSplit,
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.sql) {
         setErrorMsg(
           String(
             data?.error ||
-              (isEn ? 'Failed to generate seed SQL pack.' : 'Gagal membuat paket SQL seeder.'),
+              (isEn
+                ? 'Optional SQL export is available on the local development server.'
+                : 'Ekspor cadangan .sql hanya tersedia pada server pengembangan lokal.'),
           ),
         );
         return;
       }
-      setPack(data as GeneratedPackResponse);
+      const blob = new Blob([String(data.sql)], { type: 'application/sql;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = String(data.filename || 'seed-d1.sql');
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch {
       setErrorMsg(
         isEn
-          ? 'Seed generator endpoint (/api/seed-bundle) is available on the local development server. You can also run npm run db:seed:generate from the repository.'
-          : 'Endpoint pembuat paket seed (/api/seed-bundle) tersedia di server pengembangan lokal. Dari repositori, Anda juga dapat menjalankan npm run db:seed:generate.',
+          ? 'Optional SQL backup is served from the local server. Use direct bootstrap button above on live D1.'
+          : 'Ekspor cadangan .sql tersedia dari server lokal. Pada D1 live, cukup gunakan tombol bootstrap langsung di atas.',
       );
     } finally {
-      setLoading(false);
+      setDownloading(false);
     }
   };
 
@@ -194,6 +302,7 @@ export function SeedPackConfigurator({
   };
 
   const formatNum = (n: number) => n.toLocaleString(isEn ? 'en-US' : 'id-ID');
+  const isLiveD1 = liveCounts?.target === 'd1_live';
 
   return (
     <section className="bg-white border border-slate-200 rounded-[14px] overflow-hidden">
@@ -201,7 +310,7 @@ export function SeedPackConfigurator({
         <div className="min-w-0">
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 mb-1">
             <Database className="h-3.5 w-3.5" aria-hidden="true" />
-            {isEn ? 'Optional D1 Seeder & Content Schedule' : 'Opsi Bootstrap Seeder & Jadwal Konten D1'}
+            {isEn ? 'Direct D1 Bootstrap (No CLI Needed)' : 'Bootstrap Langsung ke D1 (Tanpa CLI)'}
           </div>
           <h2 className="text-base sm:text-lg font-extrabold tracking-tight text-slate-900">
             {isEn
@@ -210,13 +319,118 @@ export function SeedPackConfigurator({
           </h2>
           <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-2xl leading-relaxed">
             {isEn
-              ? 'Choose whether to seed D1 on first bootstrap, add extra synthetic users with varied logs, and schedule random public /gariswaktu entries that auto-unlock at their target time.'
-              : 'Tentukan apakah Anda ingin memasukkan data seeder pertama kali ke D1, menambah paket user baru dengan variasi entri, serta menyusun jadwal random entri publik /gariswaktu yang otomatis tayang sesuai jamnya.'}
+              ? `Select your options and click bootstrap to write directly into ${databaseName} — no shell or command line required.`
+              : `Pilih opsi lalu klik bootstrap untuk langsung mengisi ${databaseName} secara otomatis — tanpa perlu shell maupun command line.`}
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={() => void fetchStatus()}
+          disabled={statusLoading}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-60 cursor-pointer shrink-0"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${statusLoading ? 'animate-spin' : ''}`} />
+          {isEn ? 'Refresh Status' : 'Cek Status'}
+        </button>
       </div>
 
       <div className="p-4 sm:p-5 space-y-5">
+        {/* Live Database Status or Admin Verification */}
+        {requiresAuth ? (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 space-y-2.5">
+            <div className="flex items-start gap-2 text-xs text-amber-950">
+              <Lock className="h-4 w-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="font-bold">
+                  {isEn ? 'Admin Verification Required' : 'Verifikasi Admin Diperlukan'}
+                </p>
+                <p className="text-amber-900 mt-0.5 leading-relaxed">
+                  {isEn
+                    ? 'Direct D1 bootstrap is protected. Sign in with an admin Google account or enter ADMIN_SECRET below (kept in memory only).'
+                    : 'Bootstrap langsung ke D1 dilindungi. Masuk menggunakan akun Google admin atau masukkan ADMIN_SECRET di bawah (tidak disimpan di browser).'}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <input
+                type="password"
+                value={adminSecret}
+                onChange={(e) => setAdminSecret(e.target.value)}
+                placeholder={isEn ? 'Enter ADMIN_SECRET...' : 'Masukkan ADMIN_SECRET...'}
+                className="flex-1 min-w-[200px] px-3 py-1.5 text-xs font-mono bg-white border border-amber-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              />
+              <button
+                type="button"
+                onClick={() => void fetchStatus()}
+                className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 cursor-pointer"
+              >
+                {isEn ? 'Verify & Load Status' : 'Verifikasi & Muat Status'}
+              </button>
+            </div>
+          </div>
+        ) : liveCounts ? (
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+              <span className="font-bold text-slate-900">
+                {isLiveD1
+                  ? isEn
+                    ? `Target: Cloudflare D1 Live (${databaseName})`
+                    : `Target: Cloudflare D1 Live (${databaseName})`
+                  : isEn
+                    ? 'Target: Local Preview Store (set CLOUDFLARE_API_TOKEN for live D1)'
+                    : 'Target: Preview Lokal (isi CLOUDFLARE_API_TOKEN di server untuk D1 live)'}
+              </span>
+              <span
+                className={`font-mono text-[11px] font-semibold ${
+                  isLiveD1 ? 'text-emerald-700' : 'text-amber-700'
+                }`}
+              >
+                {isLiveD1 ? (isEn ? 'Connected to D1' : 'Terhubung D1') : isEn ? 'Preview Mode' : 'Mode Preview'}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+              <div>
+                <p className="text-slate-500">{isEn ? 'Users' : 'User'}</p>
+                <p className="font-extrabold text-slate-900 tabular-nums">
+                  {formatNum(liveCounts.users)}{' '}
+                  <span className="font-normal text-[11px] text-slate-500">
+                    ({formatNum(liveCounts.public_users)} {isEn ? 'pub' : 'pub'})
+                  </span>
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">{isEn ? 'Entries' : 'Entri'}</p>
+                <p className="font-extrabold text-slate-900 tabular-nums">
+                  {formatNum(liveCounts.entries)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">{isEn ? 'Groups' : 'Grup'}</p>
+                <p className="font-extrabold text-slate-900 tabular-nums">
+                  {formatNum(liveCounts.tenants)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">{isEn ? 'Live /gariswaktu' : 'Tayang /gariswaktu'}</p>
+                <p className="font-extrabold text-emerald-700 tabular-nums">
+                  {formatNum(liveCounts.live_public_cards)}
+                </p>
+              </div>
+              <div>
+                <p className="text-slate-500">{isEn ? 'Scheduled Queue' : 'Antrean Terjadwal'}</p>
+                <p className="font-extrabold text-slate-900 tabular-nums">
+                  {formatNum(liveCounts.scheduled_future_cards)}
+                </p>
+              </div>
+            </div>
+          </div>
+        ) : statusError ? (
+          <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+            {statusError}
+          </div>
+        ) : null}
+
         {/* Option 1: Initial Base Seeder */}
         <label className="flex items-start justify-between gap-4 p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors cursor-pointer">
           <div className="min-w-0">
@@ -227,8 +441,8 @@ export function SeedPackConfigurator({
             </p>
             <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
               {isEn
-                ? 'Inserts the 100 base personas (10 public, 90 private), 400 personal entries, 6 groups, 26 initial /gariswaktu cards, and 7 moderated comments. Idempotent and safe to re-run.'
-                : 'Memasukkan 100 persona awal (10 publik, 90 privat), 400 entri pribadi, 6 grup, 26 kartu awal /gariswaktu, dan 7 komentar moderasi. Idempoten dan aman dijalankan ulang.'}
+                ? 'Inserts the 100 base personas (10 public, 90 private), 400 personal entries, 6 groups, and initial public /gariswaktu cards. Safe and idempotent to re-run.'
+                : 'Memasukkan 100 persona awal (10 publik, 90 privat), 400 entri pribadi, 6 grup, dan kartu awal /gariswaktu. Idempoten dan aman dijalankan ulang.'}
             </p>
           </div>
           <input
@@ -250,7 +464,7 @@ export function SeedPackConfigurator({
               </p>
               <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                 {isEn
-                  ? 'Generates additional unique Indonesian personas with varied cities, roles, custom categories, currencies, and 4–6 entries per user (~10% public opt-in).'
+                  ? 'Generates additional unique Indonesian personas across cities, roles, custom categories, currencies, and 4–6 varied entries per user (~10% public opt-in).'
                   : 'Membuat user tambahan unik lintas kota, profesi, kategori kustom, mata uang, dan 4–6 variasi entri per user (~10% profil publik opt-in, 90% privat).'}
               </p>
             </div>
@@ -302,13 +516,13 @@ export function SeedPackConfigurator({
             <div className="min-w-0">
               <p className="text-sm font-bold text-slate-900">
                 {isEn
-                  ? '3. Generate Random Planned Public Entries (/gariswaktu)'
+                  ? '3. Schedule Random Planned Public Entries (/gariswaktu)'
                   : '3. Pola Random Planned Entry ke /gariswaktu Publik'}
               </p>
               <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
                 {isEn
-                  ? 'Schedules safe, anonymous public cards distributed across the next N days. Future entries remain hidden until their scheduled WIB timestamp arrives (no cron required).'
-                  : 'Menjadwalkan kartu publik anonim yang aman selama N hari ke depan. Entri masa depan tetap tersembunyi sampai jam tayangnya tiba di WIB (tanpa perlu cron).'}
+                  ? 'Schedules safe anonymous public cards directly in D1. Future cards automatically stay hidden until their scheduled WIB timestamp arrives (zero cron needed).'
+                  : 'Langsung menjadwalkan kartu publik anonim ke D1. Entri masa depan otomatis tersembunyi sampai jam tayangnya tiba di WIB (tanpa perlu cron).'}
               </p>
             </div>
             <input
@@ -321,7 +535,6 @@ export function SeedPackConfigurator({
 
           {includePlannedPosts ? (
             <div className="pt-3 border-t border-slate-100 space-y-4">
-              {/* Scaling Mode */}
               <div className="space-y-2">
                 <span className="block text-xs font-semibold text-slate-700">
                   {isEn ? 'Volume Mode' : 'Skala Jumlah Planned Post'}
@@ -362,39 +575,34 @@ export function SeedPackConfigurator({
                 </div>
 
                 <div className="flex items-center gap-2 flex-wrap pt-1">
-                  {(plannedMode === 'per_100_users' ? [300, 600, 900] : [300, 600, 900, 1500, 1800]).map(
-                    (val) => {
-                      const active =
-                        plannedMode === 'per_100_users'
-                          ? postsPer100Users === val
-                          : totalPlannedPosts === val;
-                      return (
-                        <button
-                          key={val}
-                          type="button"
-                          onClick={() =>
-                            plannedMode === 'per_100_users'
-                              ? setPostsPer100Users(val)
-                              : setTotalPlannedPosts(val)
-                          }
-                          className={`px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-slate-900 text-white border-slate-900'
-                              : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
-                          }`}
-                        >
-                          {formatNum(val)}
-                          {plannedMode === 'per_100_users'
-                            ? isEn
-                              ? ' / 100u'
-                              : ' / 100u'
-                            : isEn
-                              ? ' posts'
-                              : ' post'}
-                        </button>
-                      );
-                    },
-                  )}
+                  {(plannedMode === 'per_100_users'
+                    ? [300, 600, 900]
+                    : [300, 600, 900, 1500, 1800]
+                  ).map((val) => {
+                    const active =
+                      plannedMode === 'per_100_users'
+                        ? postsPer100Users === val
+                        : totalPlannedPosts === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() =>
+                          plannedMode === 'per_100_users'
+                            ? setPostsPer100Users(val)
+                            : setTotalPlannedPosts(val)
+                        }
+                        className={`px-2.5 py-1 text-xs font-semibold rounded-md border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-slate-900 text-white border-slate-900'
+                            : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {formatNum(val)}
+                        {plannedMode === 'per_100_users' ? ' / 100u' : isEn ? ' posts' : ' post'}
+                      </button>
+                    );
+                  })}
                   <input
                     type="number"
                     min={plannedMode === 'per_100_users' ? 30 : 1}
@@ -414,7 +622,6 @@ export function SeedPackConfigurator({
                 </div>
               </div>
 
-              {/* Schedule Parameters */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <label className="text-xs space-y-1">
                   <span className="font-semibold text-slate-700">{isEn ? 'Days' : 'Durasi (hari)'}</span>
@@ -464,7 +671,6 @@ export function SeedPackConfigurator({
                 </label>
               </div>
 
-              {/* Time Distribution */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-slate-700">
@@ -475,7 +681,7 @@ export function SeedPackConfigurator({
                       splitSum === 100 ? 'text-emerald-700' : 'text-amber-700'
                     }`}
                   >
-                    {isEn ? `Total: ${splitSum}%` : `Total: ${splitSum}%`}
+                    Total: {splitSum}%
                     {splitSum !== 100
                       ? isEn
                         ? ' (auto-normalized)'
@@ -541,26 +747,36 @@ export function SeedPackConfigurator({
           </div>
         </div>
 
+        {/* Primary Zero-CLI Bootstrap Actions */}
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <p className="text-xs text-slate-500 leading-relaxed max-w-xl">
-            {isEn
-              ? 'Safe by design: seed data is never forced into Worker startup. Generate only what you need, inspect the SQL, then apply via Wrangler.'
-              : 'Aman secara default: data seeder tidak pernah dipaksakan saat Worker pertama kali berjalan. Buat paket sesuai kebutuhan, tinjau file SQL, lalu terapkan via Wrangler.'}
-          </p>
           <button
             type="button"
-            disabled={loading || nothingSelected}
-            onClick={handleGenerate}
-            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+            disabled={downloading || nothingSelected}
+            onClick={() => void handleOptionalSqlDownload()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
           >
-            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-            {loading
+            {downloading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            {isEn ? 'Optional .sql Backup' : 'Cadangan .sql (Opsional)'}
+          </button>
+
+          <button
+            type="button"
+            disabled={applying || nothingSelected}
+            onClick={() => void handleApplyDirectly()}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+          >
+            {applying ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />}
+            {applying
               ? isEn
-                ? 'Generating...'
-                : 'Menyusun SQL...'
+                ? 'Bootstrapping into D1...'
+                : 'Memasukkan ke D1...'
               : isEn
-                ? 'Generate SQL Pack'
-                : 'Buat Paket SQL'}
+                ? 'Bootstrap Directly to D1'
+                : 'Bootstrap Langsung ke D1'}
           </button>
         </div>
 
@@ -570,57 +786,32 @@ export function SeedPackConfigurator({
           </div>
         ) : null}
 
-        {pack ? (
-          <div className="rounded-xl bg-slate-900 text-slate-100 overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3 flex-wrap">
-              <div className="min-w-0">
-                <p className="font-mono text-xs font-semibold text-white">{pack.filename}</p>
-                <p className="font-mono text-[11px] text-emerald-400 mt-0.5">
-                  {formatNum(pack.stats.statementCount)} SQL ·{' '}
-                  {Math.max(1, Math.round(pack.stats.sizeBytes / 1024))} KB ·{' '}
-                  {isEn
-                    ? `${pack.stats.bucketCounts.subuh} dawn / ${pack.stats.bucketCounts.pagi} morning / ${pack.stats.bucketCounts.siang} day / ${pack.stats.bucketCounts.malam} night`
-                    : `${pack.stats.bucketCounts.subuh} subuh / ${pack.stats.bucketCounts.pagi} pagi / ${pack.stats.bucketCounts.siang} siang / ${pack.stats.bucketCounts.malam} malam`}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => copyText('seed-cmd', pack.cliCommand)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-800 text-slate-100 hover:bg-slate-700 cursor-pointer"
-                >
-                  {copiedKey === 'seed-cmd' ? (
-                    <Check className="h-3.5 w-3.5" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copiedKey === 'seed-cmd'
-                    ? isEn
-                      ? 'Command Copied'
-                      : 'Perintah Disalin'
-                    : isEn
-                      ? 'Copy Command'
-                      : 'Salin Perintah'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => downloadSql(pack.filename, pack.sql)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {isEn ? 'Download .sql' : 'Unduh .sql'}
-                </button>
-              </div>
+        {applyResult ? (
+          <div className="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-xs sm:text-sm text-emerald-950 space-y-2">
+            <div className="flex items-center gap-2 font-bold">
+              <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" aria-hidden="true" />
+              <span>
+                {applyResult.target === 'd1_live'
+                  ? isEn
+                    ? `Bootstrapped directly into Cloudflare D1 (${databaseName})`
+                    : `Berhasil di-bootstrap langsung ke Cloudflare D1 (${databaseName})`
+                  : isEn
+                    ? 'Applied directly to local preview store'
+                    : 'Berhasil diterapkan langsung ke preview lokal'}
+              </span>
             </div>
-            <div className="px-4 py-2.5 bg-slate-950/60 border-b border-slate-800 flex items-center gap-2 text-[11px] font-mono text-slate-300 overflow-x-auto">
-              <span className="text-slate-500 shrink-0">$</span>
-              <code className="whitespace-nowrap">
-                {pack.cliCommand.replace('logsmyid-db', databaseName)}
-              </code>
-            </div>
-            <pre className="p-4 text-[11px] font-mono leading-relaxed overflow-x-auto max-h-56 overflow-y-auto text-slate-300">
-              <code>{pack.sql.slice(0, 6000)}{pack.sql.length > 6000 ? `\n\n-- ... (${formatNum(pack.stats.statementCount)} statements total — download .sql for full file)` : ''}</code>
-            </pre>
+            <p className="text-xs text-emerald-900 leading-relaxed">
+              {isEn
+                ? `Processed ${formatNum(applyResult.applied.usersAttempted)} users, ${formatNum(applyResult.applied.entriesAttempted)} entries, ${formatNum(applyResult.applied.groupsAttempted)} groups, and ${formatNum(applyResult.applied.plannedAttempted)} planned posts (${applyResult.applied.startDate} .. ${applyResult.applied.endDate}, WIB).`
+                : `Memproses ${formatNum(applyResult.applied.usersAttempted)} user, ${formatNum(applyResult.applied.entriesAttempted)} entri, ${formatNum(applyResult.applied.groupsAttempted)} grup, dan ${formatNum(applyResult.applied.plannedAttempted)} planned post (${applyResult.applied.startDate} .. ${applyResult.applied.endDate}, WIB).`}
+            </p>
+            {applyResult.applied.plannedAttempted > 0 ? (
+              <p className="font-mono text-[11px] text-emerald-800">
+                {isEn
+                  ? `Split: ${applyResult.applied.bucketCounts.subuh} dawn (${applyResult.applied.bucketPercents.subuh}%) · ${applyResult.applied.bucketCounts.pagi} morning (${applyResult.applied.bucketPercents.pagi}%) · ${applyResult.applied.bucketCounts.siang} day (${applyResult.applied.bucketPercents.siang}%) · ${applyResult.applied.bucketCounts.malam} night (${applyResult.applied.bucketPercents.malam}%)`
+                  : `Distribusi: ${applyResult.applied.bucketCounts.subuh} subuh (${applyResult.applied.bucketPercents.subuh}%) · ${applyResult.applied.bucketCounts.pagi} pagi (${applyResult.applied.bucketPercents.pagi}%) · ${applyResult.applied.bucketCounts.siang} siang (${applyResult.applied.bucketPercents.siang}%) · ${applyResult.applied.bucketCounts.malam} malam (${applyResult.applied.bucketPercents.malam}%)`}
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>

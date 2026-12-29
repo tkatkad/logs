@@ -1647,6 +1647,402 @@ async function createApp() {
     }
   });
 
+  const getCfApiConfig = () => {
+    const apiToken = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+    const accountId = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim();
+    let databaseId = (process.env.CLOUDFLARE_D1_DATABASE_ID || LOGS_DB_ID || '').trim();
+    try {
+      const toml = fs.readFileSync(path.join(process.cwd(), 'wrangler.toml'), 'utf8');
+      const m = toml.match(/^\s*database_id\s*=\s*"([^"]+)"/m);
+      if (m?.[1]?.trim()) databaseId = m[1].trim();
+    } catch {
+      // use fallback
+    }
+    return {
+      enabled: Boolean(apiToken && accountId && databaseId),
+      apiToken,
+      accountId,
+      databaseId,
+    };
+  };
+
+  const cfD1Query = async (
+    cfg: { apiToken: string; accountId: string; databaseId: string },
+    sql: string,
+  ): Promise<{ ok: boolean; error?: string; results?: Array<Record<string, unknown>> }> => {
+    const url = `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(cfg.accountId)}/d1/database/${encodeURIComponent(cfg.databaseId)}/query`;
+    const r = await fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cfg.apiToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ sql }),
+    });
+    const j = (await r.json()) as {
+      success?: boolean;
+      errors?: Array<{ message?: string }>;
+      result?: Array<{ results?: Array<Record<string, unknown>> }>;
+    };
+    if (!r.ok || !j.success) {
+      return {
+        ok: false,
+        error:
+          j.errors?.map((e) => e.message).filter(Boolean).join('; ') ||
+          `HTTP ${r.status} ${r.statusText}`,
+      };
+    }
+    return { ok: true, results: j.result?.[0]?.results || [] };
+  };
+
+  const readPreviewSeedCounts = () => {
+    const ts = nowSec();
+    const allUsers = Array.from(usersStore.values());
+    const allCards = Array.from(timelineCardsStore.values());
+    return {
+      target: 'preview_memory' as const,
+      users: allUsers.length,
+      public_users: allUsers.filter((u) => u.calendar_public || u.timeline_public).length,
+      entries: entriesStore.size,
+      tenants: tenantsStore.size,
+      total_cards: allCards.length,
+      live_public_cards: allCards.filter(
+        (c) => c.status === 'active' && c.visibility_scope === 'public' && c.created_at <= ts,
+      ).length,
+      scheduled_future_cards: allCards.filter(
+        (c) => c.status === 'active' && c.created_at > ts,
+      ).length,
+      comments: timelineCommentsStore.size,
+    };
+  };
+
+  const checkSeedAdmin = (req: express.Request): { ok: boolean; actor: string } => {
+    const isProd = process.env.NODE_ENV === 'production';
+    const authHeader = String(req.headers.authorization || '');
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/);
+    const headerSecret = String(req.headers['x-admin-secret'] || '').trim();
+    const providedSecret = bearerMatch ? bearerMatch[1].trim() : headerSecret;
+    const envSecret = String(ADMIN_SECRET || process.env.ADMIN_SECRET || '').trim();
+    if (providedSecret && envSecret && timingSafeStringMatch(providedSecret, envSecret)) {
+      return { ok: true, actor: 'admin-secret' };
+    }
+    const sess = getSessionUser(req);
+    if (sess) {
+      const email = sess.user.email.trim().toLowerCase();
+      const allowedEmails = ADMIN_EMAILS.split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean);
+      if (allowedEmails.includes(email) || sess.user.admin_role === 'founder') {
+        return { ok: true, actor: email };
+      }
+    }
+    if (!isProd && !getCfApiConfig().enabled) {
+      return { ok: true, actor: 'local-preview' };
+    }
+    return { ok: false, actor: '' };
+  };
+
+  app.get('/api/seed-status', async (req, res) => {
+    const auth = checkSeedAdmin(req);
+    const cf = getCfApiConfig();
+    if (!auth.ok) {
+      res.status(401).json({
+        ok: false,
+        authorized: false,
+        requires_auth: true,
+        target: cf.enabled ? 'd1_live' : 'preview_memory',
+        error: 'Verifikasi admin diperlukan (login email admin atau masukkan ADMIN_SECRET).',
+      });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    if (cf.enabled) {
+      const ts = nowSec();
+      const q = await cfD1Query(
+        cf,
+        `SELECT
+          (SELECT COUNT(*) FROM users) AS users,
+          (SELECT COUNT(*) FROM users WHERE calendar_public = 1 OR timeline_public = 1) AS public_users,
+          (SELECT COUNT(*) FROM entries) AS entries,
+          (SELECT COUNT(*) FROM tenants) AS tenants,
+          (SELECT COUNT(*) FROM gariswaktu_cards) AS total_cards,
+          (SELECT COUNT(*) FROM gariswaktu_cards WHERE status = 'active' AND visibility_scope = 'public' AND created_at <= ${ts}) AS live_public_cards,
+          (SELECT COUNT(*) FROM gariswaktu_cards WHERE status = 'active' AND created_at > ${ts}) AS scheduled_future_cards,
+          (SELECT COUNT(*) FROM timeline_comments) AS comments;`,
+      );
+      if (!q.ok) {
+        res.status(502).json({
+          ok: false,
+          authorized: true,
+          target: 'd1_live',
+          error: `Gagal membaca status D1 live: ${q.error}`,
+        });
+        return;
+      }
+      const row = q.results?.[0] || {};
+      res.json({
+        ok: true,
+        authorized: true,
+        actor: auth.actor,
+        counts: {
+          target: 'd1_live',
+          users: Number(row.users || 0),
+          public_users: Number(row.public_users || 0),
+          entries: Number(row.entries || 0),
+          tenants: Number(row.tenants || 0),
+          total_cards: Number(row.total_cards || 0),
+          live_public_cards: Number(row.live_public_cards || 0),
+          scheduled_future_cards: Number(row.scheduled_future_cards || 0),
+          comments: Number(row.comments || 0),
+        },
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      authorized: true,
+      actor: auth.actor,
+      counts: readPreviewSeedCounts(),
+    });
+  });
+
+  app.post('/api/seed-apply', async (req, res) => {
+    const auth = checkSeedAdmin(req);
+    if (!auth.ok) {
+      res.status(401).json({
+        ok: false,
+        authorized: false,
+        requires_auth: true,
+        error: 'Verifikasi admin diperlukan (login email admin atau masukkan ADMIN_SECRET).',
+      });
+      return;
+    }
+    const netKey = `seedapply:${hashNetwork(req) || 'local'}`;
+    if (!checkRateLimit(netKey, 15, 300)) {
+      res.status(429).json({ error: 'Terlalu banyak permintaan bootstrap seeder. Coba lagi sebentar lagi.' });
+      return;
+    }
+
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawSplit = (body.timeSplit || {}) as Record<string, unknown>;
+      const includeBase = body.includeBase !== false;
+      const extraUsersCount = Math.max(0, Math.min(500, Math.floor(Number(body.extraUsersCount ?? 0) || 0)));
+      const includePlannedPosts = body.includePlannedPosts !== false;
+
+      if (!includeBase && extraUsersCount === 0 && !includePlannedPosts) {
+        res.status(400).json({ error: 'Pilih minimal satu opsi seeder atau planned posts.' });
+        return;
+      }
+
+      const pack = buildSeedPack({
+        includeBase,
+        extraUsersCount,
+        includePlannedPosts,
+        plannedMode: body.plannedMode === 'total' ? 'total' : 'per_100_users',
+        postsPer100Users: Number(body.postsPer100Users ?? 900) || 900,
+        totalPlannedPosts: Number(body.totalPlannedPosts ?? 900) || 900,
+        days: Number(body.days ?? 30) || 30,
+        authorsPerDay: Number(body.authorsPerDay ?? 20) || 20,
+        startDate: typeof body.startDate === 'string' ? body.startDate.trim() : undefined,
+        seed: body.seed !== undefined && body.seed !== '' ? Number(body.seed) : 20261228,
+        timeSplit: {
+          subuh: Number(rawSplit.subuh ?? 10),
+          pagi: Number(rawSplit.pagi ?? 20),
+          siang: Number(rawSplit.siang ?? 40),
+          malam: Number(rawSplit.malam ?? 30),
+        },
+        dbName: LOGS_DB_NAME,
+      });
+
+      const cf = getCfApiConfig();
+      if (cf.enabled) {
+        // Directly apply to live Cloudflare D1 via HTTP API (zero shell / zero Wrangler!)
+        const BATCH_SIZE = 25;
+        for (let i = 0; i < pack.statements.length; i += BATCH_SIZE) {
+          const chunk = pack.statements.slice(i, i + BATCH_SIZE).join('\n');
+          const r = await cfD1Query(cf, chunk);
+          if (!r.ok) {
+            res.status(502).json({
+              ok: false,
+              target: 'd1_live',
+              error: `Gagal menulis batch #${i + 1} ke D1 live: ${r.error}`,
+            });
+            return;
+          }
+        }
+        const ts = nowSec();
+        const verify = await cfD1Query(
+          cf,
+          `SELECT
+            (SELECT COUNT(*) FROM users) AS users,
+            (SELECT COUNT(*) FROM users WHERE calendar_public = 1 OR timeline_public = 1) AS public_users,
+            (SELECT COUNT(*) FROM entries) AS entries,
+            (SELECT COUNT(*) FROM tenants) AS tenants,
+            (SELECT COUNT(*) FROM gariswaktu_cards) AS total_cards,
+            (SELECT COUNT(*) FROM gariswaktu_cards WHERE status = 'active' AND visibility_scope = 'public' AND created_at <= ${ts}) AS live_public_cards,
+            (SELECT COUNT(*) FROM gariswaktu_cards WHERE status = 'active' AND created_at > ${ts}) AS scheduled_future_cards,
+            (SELECT COUNT(*) FROM timeline_comments) AS comments;`,
+        );
+        const row = verify.results?.[0] || {};
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({
+          ok: true,
+          target: 'd1_live',
+          applied: {
+            usersAttempted: pack.stats.totalUsersGenerated,
+            entriesAttempted: pack.stats.entries,
+            groupsAttempted: pack.stats.groups,
+            plannedAttempted: pack.stats.plannedPosts,
+            bucketCounts: pack.stats.bucketCounts,
+            bucketPercents: pack.stats.bucketPercents,
+            startDate: pack.stats.plannedStartDate,
+            endDate: pack.stats.plannedEndDate,
+          },
+          counts: {
+            target: 'd1_live',
+            users: Number(row.users || 0),
+            public_users: Number(row.public_users || 0),
+            entries: Number(row.entries || 0),
+            tenants: Number(row.tenants || 0),
+            total_cards: Number(row.total_cards || 0),
+            live_public_cards: Number(row.live_public_cards || 0),
+            scheduled_future_cards: Number(row.scheduled_future_cards || 0),
+            comments: Number(row.comments || 0),
+          },
+        });
+        return;
+      }
+
+      // Local preview fallback: apply directly to running in-memory store for instant visual inspection
+      if (includeBase) {
+        seedEarlyAdopters();
+      }
+      const ts = nowSec();
+      const extraInsertedUsers: UserRow[] = [];
+      for (const stmt of pack.statements) {
+        if (stmt.startsWith('INSERT OR IGNORE INTO users') && stmt.includes('__extra_seeder_')) {
+          const valsMatch = stmt.match(/VALUES \((.+)\);$/);
+          if (!valsMatch) continue;
+          // Lightweight parse of quoted string literals for extra user creation
+          const subMatch = stmt.match(/'(__extra_seeder_\d+__)'/);
+          const emailMatch = stmt.match(/'([^']+@example\.id)'/);
+          const sub = subMatch?.[1];
+          const email = emailMatch?.[1];
+          if (!sub || !email) continue;
+          let existing = findUserByGoogleSub(sub);
+          if (!existing) {
+            const uname = email.split('@')[0];
+            const isPub = stmt.includes(', 1, 1, 1, 1,');
+            existing = {
+              id: nextUserId++,
+              google_sub: sub,
+              email,
+              username: findUserByUsername(uname) ? `${uname}_${nextUserId}` : uname,
+              phone: '',
+              alias_email_public: false,
+              alias_phone_public: false,
+              display_name: uname.replace(/_\d+$/, ''),
+              bio: 'Akun seeder tambahan untuk simulasi dinamika.',
+              avatar_url: '',
+              lang: 'id',
+              currency_code: 'IDR',
+              calendar_public: isPub,
+              timeline_public: isPub,
+              hide_amounts_public: true,
+              hide_menstrual_public: true,
+              hidden_categories_public: ['menstrual'],
+              enabled_categories: ['makan', 'minum', 'belanja', 'pekerjaan', 'diary'],
+              custom_categories: [],
+              default_category_mode: 'last_used',
+              default_category: 'diary',
+              last_used_category: 'diary',
+              admin_role: 'none',
+              staff_permissions: [],
+              allowed_tenant_ids: [],
+              suspended_at: null,
+              suspended_reason: '',
+              suspended_by: '',
+              created_at: ts,
+              updated_at: ts,
+            };
+            usersStore.set(existing.id, existing);
+            extraInsertedUsers.push(existing);
+          }
+        }
+      }
+      if (includePlannedPosts && pack.stats.plannedPosts > 0) {
+        const poolUsers = Array.from(usersStore.values()).filter((u) =>
+          u.google_sub.startsWith('__early_adopter_') || u.google_sub.startsWith('__extra_seeder_'),
+        );
+        const existingKeys = new Set(
+          Array.from(timelineCardsStore.values()).map(
+            (c) => `${c.user_id}|${c.entry_date}|${c.alias}|${c.created_at}`,
+          ),
+        );
+        for (const stmt of pack.statements) {
+          if (!stmt.startsWith('INSERT INTO gariswaktu_cards')) continue;
+          const m = stmt.match(
+            /SELECT u\.id, NULL, 'public', '([^']+)', '([^']+)', '([^']+)', '([^']+)', '(\[.*?\])', 'active', 0, '', (\d+), (\d+) FROM users u WHERE u\.google_sub = '([^']+)'/,
+          );
+          if (!m) continue;
+          const [, eDate, role, alias, dateLabel, jsonRaw, pubTsStr, , gSub] = m;
+          const owner = findUserByGoogleSub(gSub) || poolUsers[0];
+          if (!owner) continue;
+          const pubTs = Number(pubTsStr) || ts;
+          const dedupKey = `${owner.id}|${eDate}|${alias}|${pubTs}`;
+          if (existingKeys.has(dedupKey)) continue;
+          existingKeys.add(dedupKey);
+          try {
+            const parsed = JSON.parse(jsonRaw.replace(/''/g, "'")) as TimelineCardRow['entries'];
+            const cardId = nextTimelineCardId++;
+            timelineCardsStore.set(cardId, {
+              id: cardId,
+              user_id: owner.id,
+              tenant_id: null,
+              visibility_scope: 'public',
+              entry_date: eDate,
+              role: role as TimelineCardRow['role'],
+              alias,
+              date_label: dateLabel,
+              entries: parsed,
+              status: 'active',
+              report_count: 0,
+              hidden_reason: '',
+              created_at: pubTs,
+              updated_at: pubTs,
+            });
+          } catch {
+            // skip malformed entry
+          }
+        }
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        target: 'preview_memory',
+        applied: {
+          usersAttempted: pack.stats.totalUsersGenerated,
+          entriesAttempted: pack.stats.entries,
+          groupsAttempted: pack.stats.groups,
+          plannedAttempted: pack.stats.plannedPosts,
+          bucketCounts: pack.stats.bucketCounts,
+          bucketPercents: pack.stats.bucketPercents,
+          startDate: pack.stats.plannedStartDate,
+          endDate: pack.stats.plannedEndDate,
+        },
+        counts: readPreviewSeedCounts(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Gagal menjalankan bootstrap seeder.',
+      });
+    }
+  });
+
   app.post('/api/auth/google', async (req, res) => {
     const netKey = `auth:${hashNetwork(req) || 'local'}`;
     if (!checkRateLimit(netKey, 20, 300)) {

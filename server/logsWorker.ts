@@ -4,8 +4,9 @@ import {
   SITE_NAME,
   SITE_ORIGIN,
 } from '../src/seo/routeSeo.ts';
+import { getWorkerSeedHelperJs } from './workerSeedHelper.ts';
 
-export const LOGS_WORKER_VERSION = '2026.12.28-logs-v12';
+export const LOGS_WORKER_VERSION = '2026.12.28-logs-v13';
 export const LOGS_SCHEMA_VERSION = '6';
 export const LOGS_DB_NAME = 'logsmyid-db';
 export const LOGS_DB_ID = '3d154727-2bfe-4f7a-b653-f0dd236d3dce';
@@ -1483,8 +1484,10 @@ async function timingSafeStringMatch(provided, expected) {
 async function resolveFounderAdmin(request, env, sess) {
   const auth = request.headers.get("Authorization") || "";
   const m = auth.match(/^Bearer\\s+(.+)$/);
+  const headerSecret = (request.headers.get("X-Admin-Secret") || "").trim();
+  const providedSecret = m ? m[1].trim() : headerSecret;
   const secret = String((env && env.ADMIN_SECRET) || "").trim();
-  if (m && secret && (await timingSafeStringMatch(m[1].trim(), secret))) {
+  if (providedSecret && secret && (await timingSafeStringMatch(providedSecret, secret))) {
     return { actor: "admin-secret", isBearerSecret: true };
   }
   if (sess && isEmailAdmin(sess.user.email, env)) {
@@ -1809,6 +1812,8 @@ async function getSessionUser(request, env) {
   ).bind(hash, nowSec()).first();
   return row ? { user: mapUserRow(row, env), tokenHash: hash } : null;
 }
+
+${getWorkerSeedHelperJs()}
 
 export default {
   async fetch(request, env) {
@@ -3359,6 +3364,52 @@ export default {
         moderated_by: actorLabel,
         actor_scope: actorScope,
       });
+    }
+
+    // Direct zero-CLI D1 seeder status & bootstrap (Founder/Admin protected)
+    if (path === "/api/seed-status" && method === "GET") {
+      const sess = await getSessionUser(request, env);
+      const founder = await resolveFounderAdmin(request, env, sess);
+      if (!founder) {
+        return json({
+          ok: false,
+          authorized: false,
+          target: "d1_live",
+          requires_auth: true,
+          error: "Verifikasi admin diperlukan (login email admin atau masukkan ADMIN_SECRET).",
+        }, 401);
+      }
+      const counts = await seedReadStatus(env);
+      return json({
+        ok: true,
+        authorized: true,
+        actor: founder.actor,
+        counts,
+      }, 200, { "Cache-Control": "no-store" });
+    }
+
+    if (path === "/api/seed-apply" && method === "POST") {
+      if (!isSameOriginMutation(request, url)) return json({ error: "CSRF check failed." }, 403);
+      const sess = await getSessionUser(request, env);
+      const founder = await resolveFounderAdmin(request, env, sess);
+      if (!founder) {
+        return json({
+          ok: false,
+          authorized: false,
+          requires_auth: true,
+          error: "Verifikasi admin diperlukan (login email admin atau masukkan ADMIN_SECRET).",
+        }, 401);
+      }
+      const rlKey = "seed_apply:" + founder.actor;
+      if (!(await checkRateLimit(env, rlKey, 12, 300))) {
+        return json({ error: "Terlalu banyak permintaan bootstrap seeder. Coba lagi dalam 5 menit." }, 429);
+      }
+      const body = await request.json().catch(() => ({}));
+      const result = await seedApplyToD1(env, body || {});
+      if (result && result.error) {
+        return json({ ok: false, error: result.error }, 400);
+      }
+      return json(result, 200, { "Cache-Control": "no-store" });
     }
 
     // SEO & AdSense crawler routes tailored strictly to logs.my.id
